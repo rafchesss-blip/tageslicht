@@ -1,6 +1,6 @@
 # Tageslicht
 
-Ein Android-Launcher mit einer lebendigen Stadt als Hintergrund. Sonne und Mond stehen dort, wo sie gerade wirklich stehen.
+Ein Android-Launcher mit einer lebendigen Stadt als Hintergrund. Sonne und Mond stehen dort, wo sie gerade wirklich stehen, und wenn es bei dir regnet oder schneit, dann auch im Hintergrund. Dazu kommen Jahreszeiten, Feuerwerk an Silvester, Züge, Flugzeuge und Fenster, die zur Musik tanzen oder mit dem Akku ausgehen. Modi für Schule, Zuhause und Schlafen haben eigene Apps und Hintergründe. „Schule“ bleibt in Ferien und an Feiertagen aus, die Termine kommen von openholidaysapi.org, übertragen wird nur das Bundesland. Ein Timer steht in der Insel.
 
 | Home | Insel | Zentrale | Widgets |
 |---|---|---|---|
@@ -14,7 +14,7 @@ Ein Android-Launcher mit einer lebendigen Stadt als Hintergrund. Sonne und Mond 
 - **Lautstärkeleiste** mit vier Formen und vielen Skins, die Welle bewegt sich zur Musik
 - **App-Liste** mit Buchstabenwelle und kleiner Vibration
 - **Widget-Seite**, auf der sich alles frei verschieben und in der Größe ziehen lässt
-- **Eigener Sperrbildschirm** und **versteckte Apps**
+- **Eigener Sperrbildschirm**, auf dem die Zentrale auch funktioniert, und **versteckte Apps**
 
 ## Installieren
 
@@ -28,18 +28,20 @@ Alles ist freiwillig, ohne Erlaubnis fehlt nur die jeweilige Funktion.
 
 | Erlaubnis | Wofür |
 |---|---|
-| Bedienungshilfe | Insel, Zentrale und Lautstärkeleiste in allen Apps. Bildschirminhalte werden nicht gelesen. |
+| Bedienungshilfe | Insel, Zentrale und Lautstärkeleiste in allen Apps. Um WLAN, mobile Daten, Bluetooth und Ähnliches umzuschalten, legt sie den Schalter auf der Einstellungsseite von Android um. Nur dabei wird der Bildschirm gelesen, nur Einstellungen und Systemoberfläche, außerdem erfährt sie den Namen der App, die gerade vorn ist, damit die Insel beim Videoschauen wegbleibt. Nichts wird gespeichert oder verschickt. |
 | Mitteilungszugriff | Nachrichten, Anrufe und Musik anzeigen |
 | Über anderen Apps einblenden | Sperrbildschirm, und damit die Insel im Vollbild verschwindet |
 | Mikrofon | Android verlangt sie, um die Form des laufenden Tons zu lesen. Es wird nichts aufgenommen. |
 | Systemeinstellungen ändern | Helligkeit, Drehen und Bildschirmzeit |
+| Geräte in der Nähe | Bluetooth direkt umschalten und gekoppelte Geräte zeigen |
 | Kalender | Nächster Termin |
+| Geschützte Einstellungen | Nur für Entwickler und nur am Computer erteilbar (`aufspielen.py --debugging`): hält „Debugging über WLAN“ im eigenen WLAN an |
 
-Ins Internet geht die App nur für das Wetter: Trägst du einen Ort ein, wird er an [Open-Meteo](https://open-meteo.com) geschickt.
+Ins Internet geht die App nur für zwei Dinge: Trägst du einen Ort ein, wird er für das Wetter an [Open-Meteo](https://open-meteo.com) geschickt. Schaltet sich der Modus „Schule“ von selbst ein und soll in den Ferien aus bleiben, holt sie die Termine von [OpenHolidays](https://www.openholidaysapi.org) und überträgt dabei nur das Bundesland.
 
 ## Grenzen
 
-- WLAN, mobile Daten und Bluetooth darf nur Android selbst umschalten, die Schalter öffnen die passende Seite.
+- WLAN, mobile Daten und Bluetooth lassen sich nur mit eingeschalteter Bedienungshilfe direkt umschalten. Sonst öffnet sich die passende Seite von Android. Beim Flugmodus ist das immer so.
 - Androids eigene Pop-ups erscheinen weiterhin.
 
 ## Selbst bauen

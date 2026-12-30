@@ -99,6 +99,8 @@ fun LauncherUi(a: MainActivity) {
     LaunchedEffect(a.homePresses) { if (a.homePresses > 0) { a.menu = null; drawer.go(false); settings = false; widgetPicker = false; a.widgetEdit = -1; placeDialog = false; pager.animateScrollToPage(0) } }
     LaunchedEffect(Unit) { snapshotFlow { pager.currentPage + pager.currentPageOffsetFraction }.collect { a.city.parallax = it } }
     LaunchedEffect(m.lat, m.lon) { a.city.lat = m.lat; a.city.lon = m.lon; a.city.placeChanged() }
+    LaunchedEffect(Unit) { snapshotFlow { m.sky }.collect { a.city.weather = it } }
+    LaunchedEffect(Unit) { snapshotFlow { m.life(a.now) }.collect { a.city.life = it } }
     LaunchedEffect(m.saving) { a.applySaving() }
     LaunchedEffect(m.design.home.id, m.turn, now) { a.city.backdrop = m.design.home; a.city.turn = m.photoTurn(m.design.home) }
     LaunchedEffect(m.design.volumeLeft, m.design.volume, m.design.look, m.design.tint) { a.placeVolume() }
@@ -106,7 +108,9 @@ fun LauncherUi(a: MainActivity) {
     LaunchedEffect(covered, a.menu != null) {
         if (Build.VERSION.SDK_INT >= 31) a.city.setRenderEffect(if (covered || a.menu != null) RenderEffect.createBlurEffect(40f, 40f, Shader.TileMode.CLAMP) else null)
     }
-    LaunchedEffect(drawer.p == 0f) { if (drawer.p == 0f) pickSlot = null }
+    LaunchedEffect(Unit) { snapshotFlow { drawer.p == 0f }.collect { if (it) pickSlot = null } }
+    // Liegt etwas vor der Stadt, steht sie still.
+    LaunchedEffect(Unit) { snapshotFlow { covered || a.menu != null || VolumeKeys.panelOpen }.collect { a.city.calm = it } }
     // Zurück verlässt einen Launcher nie, es schließt nur, was offen ist.
     BackHandler { when {
         a.menu != null -> a.menu = null
@@ -265,8 +269,8 @@ private fun Drawer(a: MainActivity, s: DrawerState, pickSlot: Int?, modifier: Mo
     val m = a.model
     val focus = LocalFocusManager.current
     var query by remember { mutableStateOf("") }
-    LaunchedEffect(s.p == 0f) { if (s.p == 0f) { query = ""; focus.clearFocus() } }
-    val list = m.visible.filter { it.label.contains(query.trim(), true) }.sortedBy { !it.label.startsWith(query.trim(), true) }
+    LaunchedEffect(Unit) { snapshotFlow { s.p == 0f }.collect { if (it) { query = ""; focus.clearFocus() } } }
+    val list = remember(query, m.apps, m.hidden) { m.visible.filter { it.label.contains(query.trim(), true) }.sortedBy { !it.label.startsWith(query.trim(), true) } }
     fun choose(app: App) { focus.clearFocus(); if (pickSlot != null) m.setSlot(pickSlot, app.key) else m.launch(app); s.go(false) }
     val scroll = remember {
         object : NestedScrollConnection {

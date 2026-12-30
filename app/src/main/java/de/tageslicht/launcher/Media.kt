@@ -59,7 +59,10 @@ class NoteService : NotificationListenerService() {
         if (System.currentTimeMillis() - n.postTime < 10_000) model.showPop(note)
     }
     private val shown = HashMap<String, String>()
-    override fun onNotificationRemoved(n: StatusBarNotification?) = push()
+    /** Beim Aufräumen kommen viele Meldungen auf einmal, eine Runde am Ende reicht. */
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tidy = Runnable { push() }
+    override fun onNotificationRemoved(n: StatusBarNotification?) { main.removeCallbacks(tidy); main.postDelayed(tidy, 60) }
 
     private fun push() {
         val list = runCatching { activeNotifications }.getOrNull() ?: return
@@ -103,6 +106,7 @@ class NoteService : NotificationListenerService() {
 
     companion object {
         private var live: NoteService? = null
+        fun dismiss(keys: List<String>) { runCatching { live?.cancelNotifications(keys.toTypedArray()) } }
         fun dismiss(key: String) { runCatching { live?.cancelNotification(key) } }
         fun allowed(c: Context) = android.provider.Settings.Secure.getString(c.contentResolver, "enabled_notification_listeners")?.contains(c.packageName + "/") == true
     }
@@ -110,6 +114,8 @@ class NoteService : NotificationListenerService() {
 
 class Media(private val ctx: Context) {
     var track by mutableStateOf<Track?>(null); private set
+    /** App, die gerade abspielt. */
+    var pkg by mutableStateOf<String?>(null); private set
     /** Zuletzt gehört. Bleibt erhalten, wenn die Musik-App längst zu ist. */
     class Last(val title: String, val artist: String, val pkg: String, val art: ImageBitmap?)
     private val store = ctx.getSharedPreferences("musik", Context.MODE_PRIVATE)
@@ -163,6 +169,7 @@ class Media(private val ctx: Context) {
 
     private fun read() {
         val c = current; val m = c?.metadata; val s = c?.playbackState
+        pkg = c?.packageName
         val title = m?.getString(MediaMetadata.METADATA_KEY_TITLE)
         if (title.isNullOrBlank() || s == null || s.state == PlaybackState.STATE_STOPPED || s.state == PlaybackState.STATE_NONE) { track = null; return }
         val art = (m.getBitmap(MediaMetadata.METADATA_KEY_ART) ?: m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART))?.let { runCatching { Bitmap.createScaledBitmap(it, 300, 300, true).asImageBitmap() }.getOrNull() }

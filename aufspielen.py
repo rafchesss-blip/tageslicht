@@ -3,7 +3,8 @@
 
 Auf dem Handy muss nur "Debugging über WLAN" eingeschaltet sein. Android vergibt
 dafür jedes Mal einen neuen Port, den dieses Skript auf dem Handy selbst sucht.
-Aufruf: python3 aufspielen.py [IP-Adresse des Handys]
+Aufruf: python3 aufspielen.py [--debugging] [IP-Adresse des Handys]
+--debugging erlaubt der App, "Debugging über WLAN" zu Hause selbst wieder einzuschalten.
 Ohne Angabe gilt die Adresse aus der Datei handy.txt.
 """
 import asyncio
@@ -13,8 +14,9 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 APK = HERE / "Tageslicht.apk"
-if len(sys.argv) > 1:
-    IP = sys.argv[1]
+ARGS = [a for a in sys.argv[1:] if a != "--debugging"]
+if ARGS:
+    IP = ARGS[0]
 elif (HERE / "handy.txt").exists():
     IP = (HERE / "handy.txt").read_text().strip()
 else:
@@ -57,6 +59,12 @@ def main():
         print("Verbunden:", device, adb("-s", device, "shell", "getprop", "ro.product.model"))
         result = adb("-s", device, "install", "-r", str(APK), timeout=300)
         print(result)
+        if "--debugging" in sys.argv:
+            print("Erlaubnis:", adb("-s", device, "shell", "pm grant de.tageslicht.launcher android.permission.WRITE_SECURE_SETTINGS") or "erteilt")
+            # Der Wächter prüft die Erlaubnis beim Start, darum startet die App hiermit neu.
+            adb("-s", device, "install", "-r", str(APK), timeout=300)
+        # Fertig übersetzt läuft die App vom ersten Start an flüssig.
+        print("Übersetzt:", adb("-s", device, "shell", "cmd package compile -m speed -f de.tageslicht.launcher", timeout=240))
         print(adb("-s", device, "shell", "dumpsys package de.tageslicht.launcher | grep versionName"))
         return 0 if "Success" in result else 1
     print("Handy nicht gefunden. Ist 'Debugging über WLAN' an und das Handy im selben WLAN?")

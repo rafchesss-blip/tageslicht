@@ -30,6 +30,15 @@ class Design(val j: JSONObject) {
     val clockSize: Int = j.optInt("clockSize", 78)
     val clockTint: Boolean = j.optBoolean("clockTint", false)
     val clockCenter: Boolean = j.optBoolean("clockCenter", false)
+    /** Wetter im Hintergrund: echt, aus oder fest gewählt. */
+    val sky: String = j.optString("sky", "echt")
+    /** Jahreszeit im Hintergrund: echt, aus oder fest gewählt. */
+    val season: String = j.optString("season", "echt")
+    /** Züge, Flugzeuge und Vögel. */
+    val alive: Boolean = j.optBoolean("alive", true)
+    val cityBeat: Boolean = j.optBoolean("cityBeat", true)
+    /** Nachts leuchten nur so viele Fenster, wie Akku da ist. */
+    val cityPower: Boolean = j.optBoolean("cityPower", true)
     val weather: Boolean = j.optBoolean("weather", true)
     val event: Boolean = j.optBoolean("event", true)
     val music: Boolean = j.optBoolean("music", false)
@@ -42,6 +51,7 @@ class Design(val j: JSONObject) {
     val lockMusic: Boolean = j.optBoolean("lockMusic", true)
     val lockNotes: Boolean = j.optBoolean("lockNotes", true)
     val lockNoteText: Boolean = j.optBoolean("lockNoteText", false)
+    val lockPanel: Boolean = j.optBoolean("lockPanel", true)
     val lockButtons: Boolean = j.optBoolean("lockButtons", true)
     val volume: String = j.optString("volume", "pille")
     val volumeLeft: Boolean = j.optBoolean("volumeLeft", false)
@@ -57,14 +67,21 @@ class Design(val j: JSONObject) {
     val isleX: Float = j.optDouble("isleX", 0.0).toFloat()
     val isleY: Float = j.optDouble("isleY", 0.0).toFloat()
     val isleStay: Int = j.optInt("isleStay", 5)
+    /** Netz, in dem „Debugging über WLAN“ anbleiben soll. Leer heißt aus. */
+    val adbHome: String = j.optString("adbHome", "")
     val islandLook: Boolean = j.optBoolean("islandLook", false)
     val panel: Boolean = j.optBoolean("panel", true)
     /** Schalter der Zentrale in ihrer Reihenfolge. Apps stehen als app:Schlüssel darin. */
-    val tiles: List<String> = j.optString("tiles", "wlan,daten,bluetooth,licht,vibration,stoeren,drehen,foto,sperren,auto,wach,wecker,kamera,standort,flug").split(",").filter { it.isNotBlank() }
+    val tiles: List<String> = j.optString("tiles", "wlan,daten,bluetooth,licht,vibration,stoeren,drehen,foto,sperren,auto,wach,wecker,kamera,timer,modus,standort,flug").split(",").filter { it.isNotBlank() }
     /** Mitteilungen auch bei „Nicht stören“ in der Insel zeigen. */
     val popQuiet: Boolean = j.optBoolean("popQuiet", false)
     val panelAll: Boolean = j.optBoolean("panelAll", true)
     val buzz: Boolean = j.optBoolean("buzz", true)
+    /** Bundesland für die Ferien, zum Beispiel BE. Leer heißt noch nicht gewählt. */
+    val land: String = j.optString("land", "")
+    /** In Ferien und an Feiertagen bleibt der Modus Schule aus. */
+    val schoolFree: Boolean = j.optBoolean("schoolFree", true)
+    fun modeQuiet(mode: String): Boolean = j.optBoolean("still_" + mode, false)
     val home = Backdrop(j.optJSONObject("home") ?: JSONObject())
     val lock = Backdrop(j.optJSONObject("lock") ?: JSONObject().put("kind", "berge"))
     fun with(k: String, v: Any) = Design(JSONObject(j.toString()).put(k, if (v is Backdrop) v.j else v))

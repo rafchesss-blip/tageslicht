@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.roundToInt
 
-private val TABS = listOf("Hintergrund", "App-Look", "Home", "Sperre", "Lautstärke", "Insel & Leiste", "Allgemein")
+private val TABS = listOf("Hintergrund", "App-Look", "Home", "Sperre", "Lautstärke", "Insel & Leiste", "Modi", "Allgemein")
 private val COLORS = listOf(0xFFFFC27D, 0xFFFF8A7A, 0xFFFF6FA5, 0xFFC58BFF, 0xFF7C9BFF, 0xFF5CC8FF, 0xFF4FE0C0, 0xFF8ADB6E, 0xFFF2E27A, 0xFFF4F1EA).map { it.toInt() }
 
 @Composable
@@ -41,7 +41,7 @@ fun ColumnScope.Customize(a: MainActivity, onPlace: () -> Unit, close: () -> Uni
     Row(Modifier.padding(vertical = 14.dp).horizontalScroll(tabs), Arrangement.spacedBy(8.dp)) { TABS.forEachIndexed { i, t -> Chip(t, tab == i) { tab = i } } }
     key(tab) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            when (tab) { 0 -> Backgrounds(a); 1 -> Looks(a); 2 -> HomeTab(a, onPlace); 3 -> LockTab(a); 4 -> VolumeTab(a); 5 -> IslandTab(a); else -> General(a, onPlace) }
+            when (tab) { 0 -> Backgrounds(a); 1 -> Looks(a); 2 -> HomeTab(a, onPlace); 3 -> LockTab(a); 4 -> VolumeTab(a); 5 -> IslandTab(a); 6 -> ModeTab(a); else -> General(a, onPlace) }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -108,6 +108,18 @@ private fun Backgrounds(a: MainActivity) {
         else -> { Head("Tageszeit"); Choice(listOf("-1" to "Echt", "7" to "Morgen", "13" to "Tag", "19" to "Abendrot", "23" to "Nacht"), b.mood.toString()) { set("mood", it.toInt()) } }
     }
     Spacer(Modifier.height(16.dp))
+    Head("Wetter im Hintergrund")
+    Choice(listOf("echt" to "Echt", "aus" to "Aus", "wolken" to "Wolken", "regen" to "Regen", "schnee" to "Schnee", "nebel" to "Nebel", "gewitter" to "Gewitter"), m.design.sky) { m.change("sky", it) }
+    if (m.design.sky == "echt" && m.place == null) Text("Für das echte Wetter unter „Allgemein“ deinen Ort eintragen.", Modifier.padding(top = 8.dp), color = Soft, fontSize = 14.sp)
+    Head("Jahreszeit")
+    Choice(Life.PICKS, m.design.season) { m.change("season", it) }
+    Text(if (m.design.season == "silvester") "Feuerwerk gibt es nur im Dunkeln, deshalb ist es jetzt immer Nacht." else "Schnee auf den Dächern, Blüten, Glühwürmchen oder Herbstblätter. Bei „Echt“ gibt es in der Silvesternacht von 0 bis 4 Uhr Feuerwerk.", Modifier.padding(top = 8.dp), color = Soft, fontSize = 14.sp)
+    Head("Leben")
+    Toggle("Züge, Flugzeuge und Vögel", null, m.design.alive) { m.change("alive", it) }
+    Toggle("Fenster tanzen zur Musik", "In der Stadt, solange etwas läuft", m.design.cityBeat) { m.change("cityBeat", it) }
+    if (m.design.cityBeat) SoundAccess(a)
+    Toggle("Akku als Stadt", "Je leerer der Akku, desto mehr Fenster gehen nachts aus", m.design.cityPower) { m.change("cityPower", it) }
+    Spacer(Modifier.height(16.dp))
     Pill(if (lock) "Auch für den Homescreen nehmen" else "Auch für den Sperrbildschirm nehmen", Modifier.fillMaxWidth()) { m.change(if (lock) "home" else "lock", b); m.toast("Übernommen") }
 }
 
@@ -170,6 +182,7 @@ private fun LockTab(a: MainActivity) {
     Toggle("Mitteilungen", null, d.lockNotes) { m.change("lockNotes", it) }
     if (d.lockNotes) Toggle("Inhalt der Mitteilungen", "Ist auch gesperrt lesbar", d.lockNoteText) { m.change("lockNoteText", it) }
     Toggle("Taschenlampe und Kamera", null, d.lockButtons) { m.change("lockButtons", it) }
+    if (d.panel) Toggle("Zentrale", "Nach unten wischen öffnet Schalter und Regler", d.lockPanel) { m.change("lockPanel", it) }
     if (d.lockMusic || d.lockNotes) NoteAccess(a)
     Spacer(Modifier.height(12.dp))
     Pill("Sperrbildschirm ansehen", Modifier.fillMaxWidth()) { a.startActivity(Intent(a, LockActivity::class.java)) }
@@ -220,7 +233,7 @@ private fun IslandTab(a: MainActivity) {
     val m = a.model; val d = m.design
     val on = remember(a.checks) { VolumeKeys.allowed(a) }
     if (!on) HelpAccess(a, "Die Insel schwebt über allen Apps.")
-    Toggle("Insel an der Frontkamera", "Musik, Anrufe und neue Mitteilungen. Erscheint klein. Antippen klappt sie auf: ganze Nachricht, Anruf- oder Musikmenü. Zur Seite wischen wechselt das Lied, lange drücken öffnet die Musik-App.", d.island) { m.change("island", it) }
+    Toggle("Insel an der Frontkamera", "Musik, Anrufe und neue Mitteilungen. Erscheint klein. Antippen klappt sie auf: ganze Nachricht, Anruf- oder Musikmenü. Zur Seite wischen versteckt sie, ein Tipp auf die Kamera holt sie zurück. Lange drücken öffnet die Musik-App. Ist die App selbst offen, etwa bei einem Video, bleibt die Insel weg.", d.island) { m.change("island", it) }
     if (d.island) {
         Toggle("Im App-Look", "Statt Schwarz, sobald sie groß ist", d.islandLook) { m.change("islandLook", it) }
         IsleShape(a, on)
@@ -230,11 +243,49 @@ private fun IslandTab(a: MainActivity) {
     Head("Zentrale beim Herunterwischen")
     Toggle("Eigene Zentrale", "Schalter, Regler, Musik und Mitteilungen im eigenen Design", d.panel) { m.change("panel", it) }
     if (d.panel) {
-        Toggle("In allen Apps", "Vom oberen Rand herunterwischen. Androids Leiste erreichst du unten in der Zentrale.", d.panelAll) { m.change("panelAll", it) }
+        Toggle("In allen Apps", "Vom oberen Rand herunterwischen, auch in Spielen und Videos im Vollbild. Androids Leiste erreichst du unten in der Zentrale.", d.panelAll) { m.change("panelAll", it) }
         Pill("Zentrale ansehen", Modifier.fillMaxWidth()) { PanelActivity.show(a) }
     }
     NoteAccess(a)
     Head("App-Liste"); Toggle("Vibration pro Buchstabe", null, d.buzz) { m.change("buzz", it); m.buzz() }
+}
+
+/** Sagt, was gerade frei ist oder als Nächstes kommt. */
+private fun freeText(m: Model): String {
+    if (m.design.land.isEmpty()) return "Wähle dein Bundesland"
+    val today = Modes.day(java.util.Calendar.getInstance())
+    fun nice(s: String) = s.substring(8).trimStart('0') + "." + s.substring(5, 7).trimStart('0') + "."
+    // Von mehreren zählt das längste, sonst stünde Neujahr vor den Weihnachtsferien.
+    val now = m.free.filter { today >= it.from && today <= it.to }.maxByOrNull { it.to }
+    if (now != null) return "Gerade frei: " + now.name + (if (now.from == now.to) "" else " bis " + nice(now.to))
+    val next = m.free.firstOrNull { it.from > today } ?: return "Termine werden geladen, dafür braucht es Internet"
+    return "Als Nächstes: " + next.name + " ab " + nice(next.from)
+}
+
+@Composable
+private fun ModeTab(a: MainActivity) {
+    val m = a.model; val d = m.design
+    Text("Jeder Modus hat eigene Apps auf dem Homescreen und eigene Hintergründe. Wähle einen aus und richte ihn dann ganz normal ein.", color = Soft, fontSize = 14.sp)
+    Spacer(Modifier.height(12.dp))
+    Choice(Modes.ALL, m.mode) { m.changeMode(it) }
+    Text("Schneller geht es in der Zentrale mit dem Button „Modus“.", Modifier.padding(top = 8.dp), color = Soft, fontSize = 14.sp)
+    val policy = remember(a.checks) { a.getSystemService(android.app.NotificationManager::class.java).isNotificationPolicyAccessGranted }
+    for ((k, name) in Modes.ALL.drop(1)) {
+        Head(name)
+        Toggle("Von selbst wechseln", if (k == "schule") "Montag bis Freitag" else "Jeden Tag", Modes.auto(d, k)) { m.changeModeTime("auto_" + k, it) }
+        if (Modes.auto(d, k)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((word, key, at) in listOf(Triple("Von ", "von_", Modes.from(d, k)), Triple("Bis ", "bis_", Modes.to(d, k))))
+                Chip(word + "%d:%02d".format(at / 60, at % 60), false) { android.app.TimePickerDialog(a, { _, h, min -> m.changeModeTime(key + k, h * 60 + min) }, at / 60, at % 60, true).show() }
+        }
+        if (k == "schule" && Modes.auto(d, k)) {
+            Toggle("In den Ferien und an Feiertagen aus", if (d.schoolFree) freeText(m) else null, d.schoolFree) { m.changeModeTime("schoolFree", it) }
+            if (d.schoolFree) Chip("Bundesland: " + (Modes.LANDS.find { it.first == d.land }?.second ?: "auswählen"), d.land.isEmpty()) {
+                android.app.AlertDialog.Builder(a).setTitle("Bundesland").setItems(Modes.LANDS.map { it.second }.toTypedArray()) { _, i -> m.changeLand(Modes.LANDS[i].first) }.show()
+            }
+        }
+        Toggle("Dabei „Nicht stören“", null, d.modeQuiet(k)) { m.change("still_" + k, it) }
+        if (d.modeQuiet(k) && !policy) Allow("Zugriff auf „Nicht stören“ erlauben") { a.open(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
+    }
 }
 
 /** Position, Maße und Verhalten der Insel. Beim Schieben zeigt die echte Insel oben die gewählte Situation. */
@@ -242,8 +293,8 @@ private fun IslandTab(a: MainActivity) {
 private fun IsleShape(a: MainActivity, live: Boolean) {
     val m = a.model; val d = m.design
     var s by remember { mutableStateOf("ruhe") }
-    fun small() = when (s) { "musik" -> Isle.MUSIK; "anruf" -> Isle.ANRUF; "hinweis" -> Isle.HINWEIS_KLEIN; else -> if (d.isle("ruhe") == "punkt") Isle.PUNKT else Isle.RUHE }
-    fun large() = when (s) { "musik" -> Isle.MUSIK_GROSS; "anruf" -> Isle.ANRUF_GROSS; else -> Isle.HINWEIS }
+    fun small() = when (s) { "musik" -> Isle.MUSIK; "anruf" -> Isle.ANRUF; "hinweis" -> Isle.HINWEIS_KLEIN; "timer" -> Isle.TIMER; "geraet" -> Isle.GERAET; else -> if (d.isle("ruhe") == "punkt") Isle.PUNKT else Isle.RUHE }
+    fun large() = when (s) { "musik" -> Isle.MUSIK_GROSS; "anruf" -> Isle.ANRUF_GROSS; "timer" -> Isle.TIMER_GROSS; else -> Isle.HINWEIS }
     var stamp by remember { mutableIntStateOf(0) }
     fun show(i: Isle) { m.islePreview = i; stamp++ }
     // Die Vorschau verschwindet nach kurzer Zeit und beim Verlassen der Seite.
@@ -254,18 +305,19 @@ private fun IsleShape(a: MainActivity, live: Boolean) {
     Live("Links – rechts", d.isleX, -170f..170f) { m.change("isleX", it.roundToInt()); show(small()) }
     Live("Oben – unten", d.isleY, -20f..140f) { m.change("isleY", it.roundToInt()); show(small()) }
     Head("Verhalten und Größe je Situation")
-    Choice(listOf("ruhe" to "Ruhe", "musik" to "Musik", "anruf" to "Anruf", "hinweis" to "Mitteilung"), s) { s = it; show(small()) }
+    Choice(listOf("ruhe" to "Ruhe", "musik" to "Musik", "anruf" to "Anruf", "hinweis" to "Mitteilung", "timer" to "Timer", "geraet" to "Laden & Kopfhörer"), s) { s = it; show(small()) }
     Spacer(Modifier.height(12.dp))
     Choice(when (s) {
         "ruhe" -> listOf("klein" to "Zeigen", "punkt" to "Nur Punkt", "aus" to "Unsichtbar")
         "musik" -> listOf("klein" to "Klein", "gross" to "Neues Lied groß", "aus" to "Aus")
+        "timer", "geraet" -> listOf("klein" to "Zeigen", "aus" to "Aus")
         else -> listOf("klein" to "Klein", "gross" to "Groß", "aus" to "Aus")
     }, d.isle(s)) { m.change("isle_" + s, it); show(if (it == "gross") large() else if (it == "punkt") Isle.PUNKT else if (it == "aus") Isle.WEG else if (s == "ruhe") Isle.RUHE else small()) }
     Spacer(Modifier.height(8.dp))
     if (s == "ruhe" && d.isle(s) == "aus") Text("Läuft nichts, siehst du keine Insel. Tippe auf die Kamera, um die Musik zurückzuholen.", color = Soft, fontSize = 14.sp)
     if (s != "ruhe" || d.isle(s) == "klein") Live("Breite", d.isleSize("W", s), .55f..2.1f) { m.change("isleW_" + s, it.toDouble()); show(small()) }
     if (s != "ruhe" || d.isle(s) != "aus") Live("Höhe", d.isleSize("H", s), .65f..1.6f) { m.change("isleH_" + s, it.toDouble()); show(small()) }
-    if (s != "ruhe") Live("Breite, wenn groß", d.isleSize("B", s), .65f..1f) { m.change("isleB_" + s, it.toDouble()); show(large()) }
+    if (s != "ruhe" && s != "geraet") Live("Breite, wenn groß", d.isleSize("B", s), .65f..1f) { m.change("isleB_" + s, it.toDouble()); show(large()) }
     if (s == "hinweis") { Toggle("Auch bei „Nicht stören“", "Lautlos, nur in der Insel zu sehen", d.popQuiet) { m.change("popQuiet", it) }; Head("So lange bleibt sie stehen"); Choice(listOf("3" to "3 Sekunden", "5" to "5 Sekunden", "8" to "8 Sekunden"), d.isleStay.toString()) { m.change("isleStay", it.toInt()) } }
     Spacer(Modifier.height(10.dp))
     Pill("Insel zurücksetzen", Modifier.fillMaxWidth()) { m.resetIsle(); show(Isle.RUHE) }
@@ -280,7 +332,7 @@ private fun Live(label: String, value: Float, range: ClosedFloatingPointRange<Fl
 
 @Composable
 private fun HelpAccess(a: MainActivity, why: String) {
-    Text(why + " Für alle Apps braucht Tageslicht die Bedienungshilfe. Sie bekommt nur Tastendrücke, keine Bildschirminhalte.", color = Soft, fontSize = 14.sp)
+    Text(why + " Für alle Apps braucht Tageslicht die Bedienungshilfe. Sie bekommt die Lautstärketasten und erfährt, welche App gerade vorn ist. Den Bildschirm liest sie nur, wenn du in der Zentrale WLAN, Daten, Bluetooth oder Ähnliches umschaltest, und dann nur die Einstellungen von Android.", color = Soft, fontSize = 14.sp)
     Allow("Bedienungshilfe einschalten") { a.open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
 }
 
@@ -296,6 +348,12 @@ private fun General(a: MainActivity, onPlace: () -> Unit) {
     Line("Als Standard-Launcher festlegen", "Dann führt die Home-Taste hierher", { a.askDefault() })
     Line("Ort für Wetter und Sonnenstand", m.place ?: "Nicht eingetragen", onPlace)
     Toggle("Akku sparen", "Der Hintergrund steht still", m.saving) { m.changeSaving(it) }
+    // Erscheint nur, wenn die Erlaubnis am Computer erteilt wurde.
+    if (remember(a.checks) { Debugging.allowed(a) }) Toggle("Debugging über WLAN anlassen", "Schaltet es in diesem WLAN immer wieder ein, in anderen nie. Nur gekoppelte Computer kommen drauf.", m.design.adbHome.isNotEmpty()) { on ->
+        val here = if (on) Debugging.home(a) else ""
+        if (here == null) m.toast("Bitte zuerst mit dem WLAN zu Hause verbinden")
+        else { m.change("adbHome", here); Debugging.set(a, on); if (on && VolumeKeys.live == null) m.toast("Dafür muss die Bedienungshilfe an sein") }
+    }
     Text("Wenn sich ein Schalter in Android nicht einschalten lässt: App-Info von Tageslicht öffnen, oben rechts auf die drei Punkte tippen und „Eingeschränkte Einstellungen zulassen“ wählen.", Modifier.padding(vertical = 12.dp), color = Soft, fontSize = 14.sp)
     Pill("App-Info öffnen", Modifier.fillMaxWidth()) { a.open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", a.packageName, null))) }
     Text("Wetterdaten: Open-Meteo.com", Modifier.padding(top = 16.dp), color = Soft, fontSize = 13.sp)

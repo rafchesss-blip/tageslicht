@@ -7,6 +7,18 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Nur um anzuzeigen, ob mobile Daten an sind -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Bluetooth umschalten und gekoppelte Geräte zeigen, wird beim ersten Tippen erfragt -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <!-- Empfang und Tempo im WLAN-Menü, Timer im Wecker-Menü -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- Eigener Timer und Modi nach Uhrzeit -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
@@ -19,6 +31,8 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
+    <!-- Nur für Entwickler: lässt sich allein am Computer erteilen, hält „Debugging über WLAN“ zu Hause an -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <!-- Form des laufenden Tons für die Welle. Es wird nichts aufgenommen. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
@@ -80,6 +94,17 @@
             android:screenOrientation="portrait"
             android:taskAffinity="de.tageslicht.zentrale"
             android:theme="@style/Theme.Tageslicht.Zentrale" />
+        <activity
+            android:name=".AskActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="de.tageslicht.frage"
+            android:theme="@style/Theme.Tageslicht.Zentrale" />
+        <receiver android:name=".Alarms" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".LockService"
             android:exported="false"

@@ -84,7 +84,7 @@ class VolumeView(context: Context) : View(context) {
         val w = (if (slim) 10 else 46) * d
         r.set((width - w) / 2, e, (width + w) / 2, height - e)
         val live = design.volume == "welle" && design.waveAudio && !preview
-        if (live) { AudioWave.read(); r.offset(AudioWave.wave[7] * AudioWave.level * 5 * d, 0f) }
+        if (live) AudioWave.read()
         val round = w / 2
         val top = r.bottom - r.height() * shown
         p.shader = null; p.style = Paint.Style.FILL; p.alpha = 255
@@ -98,7 +98,7 @@ class VolumeView(context: Context) : View(context) {
                 if (on) { glow(skin, tint); p.color = Color.WHITE; p.shader = fill } else { p.shader = null; p.color = 0x66202436 }
                 c.drawCircle(width / 2f, y, size, p)
                 p.clearShadowLayer()
-                if (on && skin == "fluffig") fuzz(c, width / 2f - size, y - size, width / 2f + size, y + size, tint)
+                if (on && skin == "fluffig") fuzz(c, width / 2f - size, y - size, width / 2f + size, y + size, y - size, tint)
             }
             p.shader = null
         } else {
@@ -108,14 +108,21 @@ class VolumeView(context: Context) : View(context) {
             c.save(); c.clipPath(path)
             p.color = Color.WHITE; p.shader = fill
             if (design.volume == "welle") {
-                surface(top - 7 * d, t + 1.4f, live, .8f); p.alpha = 110; c.drawPath(wave, p)
-                surface(top, t, live, 1f); p.alpha = 255; c.drawPath(wave, p)
+                // Die hintere Welle ist dasselbe Material im Schatten und schaut nur über der vorderen hervor.
+                surface(top - 5 * d, t * .8f + 1.7f, live, -.7f)
+                c.save(); c.clipPath(wave)
+                if (skin == "glas") p.alpha = 90
+                c.drawRect(r, p); p.shader = null; if (skin != "glas") { p.color = 0x73101424; c.drawRect(r, p) }
+                c.restore()
+                surface(top, t, live, 1f)
+                p.color = Color.WHITE; p.shader = fill; c.drawPath(wave, p); p.shader = null
+                if (skin != "fluffig" && skin != "gestrickt") { p.style = Paint.Style.STROKE; p.strokeWidth = 1.4f * d; p.color = 0x99FFFFFF.toInt(); c.drawPath(crest, p); p.style = Paint.Style.FILL }
             } else c.drawRect(r.left, top, r.right, r.bottom, p)
             p.shader = null
             // Glanz an der Seite gibt der Leiste Volumen.
             if (!slim && skin != "fluffig" && skin != "gestrickt") { p.shader = LinearGradient(r.left, 0f, r.right, 0f, intArrayOf(0x4DFFFFFF, 0x00FFFFFF, 0x33000000), null, Shader.TileMode.CLAMP); c.drawRect(r, p); p.shader = null }
             c.restore()
-            if (skin == "fluffig" && !slim) fuzz(c, r.left, maxOf(top, r.top), r.right, r.bottom, tint)
+            if (skin == "fluffig" && !slim) fuzz(c, r.left, maxOf(top, r.top), r.right, r.bottom, r.top, tint, design.volume == "welle")
             p.style = Paint.Style.STROKE; p.strokeWidth = d; p.color = 0x40FFFFFF; if (skin != "fluffig" && skin != "neon") c.drawPath(path, p); p.style = Paint.Style.FILL
             if (!slim) speaker(c, r.centerX(), r.bottom - 24 * d, if (shown > .14f && Materials.bright(skin, tint)) 0xFF1B1E2B.toInt() else Color.WHITE)
         }
@@ -123,32 +130,48 @@ class VolumeView(context: Context) : View(context) {
     }
 
     private val wave = Path()
-    /** Oberfläche der Welle. Läuft Musik, trägt sie deren Form. */
+    private val crest = Path()
+    private val tops = FloatArray(POINTS)
+    /** Ton an dieser Stelle, über die Nachbarn gemittelt. Roh wären es auf der schmalen Leiste nur Zacken. */
+    private fun sound(at: Float): Float {
+        var sum = 0f; var all = 0f
+        for (i in 0 until AudioWave.SIZE) { val q = (i - at) / 8f; val g = kotlin.math.exp(-q * q); sum += AudioWave.wave[i] * g; all += g }
+        return (sum / all * 2.6f).coerceIn(-1f, 1f)
+    }
+    /** Oberfläche der Welle als weiche Kurve. Läuft Musik, trägt sie deren Form. */
     private fun surface(y: Float, t: Float, live: Boolean, k: Float) {
-        val n = AudioWave.SIZE
-        val amp = r.height() * .2f * k
-        wave.rewind(); wave.moveTo(r.left, r.bottom)
+        val n = POINTS
+        // Ganz unten und ganz oben wird sie flach.
+        val room = (minOf(shown, 1 - shown) * 10).coerceIn(0f, 1f)
         for (i in 0 until n) {
-            val calm = sin(i / (n - 1f) * 6.3f + t * 4) * (if (live) 4 - 2.5f * AudioWave.level else 4f) * d
-            wave.lineTo(r.left + r.width() * i / (n - 1), y + calm + if (live) AudioWave.wave[i] * amp else 0f)
+            val f = i / (n - 1f)
+            val calm = (sin(f * 5.2f + t * 2.6f) * 3.2f + sin(f * 3.1f - t * 1.7f) * 1.4f) * d
+            tops[i] = y + room * (calm + if (live) sound(f * (AudioWave.SIZE - 1)) * r.height() * .1f * k else 0f)
         }
-        wave.lineTo(r.right, r.bottom); wave.close()
+        fun x(i: Int) = r.left + r.width() * i / (n - 1)
+        crest.rewind(); crest.moveTo(x(0), tops[0])
+        for (i in 1 until n - 1) crest.quadTo(x(i), tops[i], (x(i) + x(i + 1)) / 2, (tops[i] + tops[i + 1]) / 2)
+        crest.lineTo(x(n - 1), tops[n - 1])
+        wave.set(crest); wave.lineTo(r.right, r.bottom); wave.lineTo(r.left, r.bottom); wave.close()
     }
 
     private fun glow(skin: String, tint: Int) { if (skin == "neon") p.setShadowLayer(9 * d, 0f, 0f, tint) }
 
     /** Härchen, die über den Rand stehen. */
-    private fun fuzz(c: Canvas, l: Float, t: Float, r: Float, b: Float, tint: Int) {
+    private fun fuzz(c: Canvas, l: Float, t: Float, r: Float, b: Float, cap: Float, tint: Int, wavy: Boolean = false) {
         val rnd = kotlin.random.Random(2)
         p.style = Paint.Style.STROKE; p.strokeWidth = .75f * d; p.strokeCap = Paint.Cap.ROUND
         val cx = (l + r) / 2; val rx = (r - l) / 2
         repeat(((b - t) / d * 6f).toInt() + 170) {
             val y = t + rnd.nextFloat() * (b - t)
-            // Unten ist die Leiste rund, dort folgen die Haare dem Bogen.
-            val low = (y - (b - rx)).coerceAtLeast(0f); val hx = kotlin.math.sqrt((rx * rx - low * low).coerceAtLeast(0f))
+            // Oben und unten ist die Leiste rund, dort folgen die Haare dem Bogen.
+            val low = maxOf(y - (b - rx), cap + rx - y, 0f); val hx = kotlin.math.sqrt((rx * rx - low * low).coerceAtLeast(0f))
             val up = it % 4 == 0
             val x = if (up) l + rnd.nextFloat() * (r - l) else cx + (if (rnd.nextBoolean()) 1 else -1) * hx
-            val y0 = if (up) t else y
+            val side = kotlin.math.sqrt((rx * rx - (x - cx) * (x - cx)).coerceAtLeast(0f))
+            // Auf der Welle wachsen sie aus deren Oberfläche.
+            fun top(at: Float) = maxOf(if (wavy) tops[((at - l) / (r - l) * (POINTS - 1)).roundToInt().coerceIn(0, POINTS - 1)] else t, cap + rx - side)
+            val y0 = if (up) top(x) else maxOf(y, if (wavy) top(x) else y)
             val len = (2 + rnd.nextFloat() * 2.8f) * d
             p.color = SceneView.mix(tint, Color.WHITE, rnd.nextFloat() * .35f); p.alpha = 200
             if (up) c.drawLine(x, y0 + 2 * d, x + (rnd.nextFloat() - .5f) * len, y0 - len, p) else c.drawLine(x - (x - cx) * .05f, y0, x + (if (x > cx) len else -len), y0 + (rnd.nextFloat() - .2f) * len, p)
@@ -167,6 +190,7 @@ class VolumeView(context: Context) : View(context) {
     }
 
     companion object {
+        private const val POINTS = 13
         /** Bei Klingeln oder Wecker bleiben die Tasten beim System, damit man sie stumm schalten kann. */
         fun mayHandle(c: Context): Boolean {
             val a = c.getSystemService(AudioManager::class.java)
@@ -177,7 +201,7 @@ class VolumeView(context: Context) : View(context) {
     }
 }
 
-/** Freiwillig: zeigt Lautstärkeleiste, Insel und Zentrale auch in anderen Apps. Liest keine Bildschirminhalte, nur die Lautstärketasten. */
+/** Freiwillig: zeigt Lautstärkeleiste, Insel und Zentrale auch in anderen Apps. Bildschirminhalte liest nur der Switcher, und nur beim Umschalten. Sonst kommt nur der Name der App an, die vorn ist. */
 class VolumeKeys : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var view: VolumeView? = null
@@ -187,19 +211,42 @@ class VolumeKeys : AccessibilityService() {
     private var island: Island? = null
     fun showPanel(): Boolean = island?.showPanel() == true
     fun closePanel() { island?.closePanel() }
+    fun reopen(then: PanelHost.() -> Unit): Boolean = island?.reopen(then) == true
+    /** Gesperrt schließt Android seine Leiste nur über „Zurück“. Die Zentrale gibt dafür kurz den Fokus ab. */
+    fun backBehind() {
+        focusPanel(false)
+        handler.postDelayed({ if (panelOpen) performGlobalAction(GLOBAL_ACTION_BACK) }, 90)
+        handler.postDelayed({ focusPanel(true) }, 260)
+    }
+    fun releasePanel() { island?.releasePanel() }
+    fun recheck() { island?.check() }
+    fun focusPanel(on: Boolean) { island?.focusPanel(on) }
     fun closeShade() { if (android.os.Build.VERSION.SDK_INT >= 31) performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE) else @Suppress("DEPRECATION", "MissingPermission") runCatching { sendBroadcast(android.content.Intent(android.content.Intent.ACTION_CLOSE_SYSTEM_DIALOGS)) } }
-    override fun onServiceConnected() { live = this; island?.stop(); island = Island(this).also { it.start() } }
+    private var debugging: Debugging? = null
+    override fun onServiceConnected() { live = this; island?.stop(); island = Island(this).also { it.start() }; debugging?.stop(); debugging = Debugging(this).also { it.start() } }
     override fun onUnbind(i: android.content.Intent?): Boolean { end(); return super.onUnbind(i) }
     override fun onDestroy() { end(); super.onDestroy() }
-    private fun end() { live = null; island?.stop(); island = null }
+    private fun end() { live = null; island?.stop(); island = null; debugging?.stop(); debugging = null }
 
-    override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
+    private val settle = Runnable { island?.check() }
+    /** Merkt sich nur den Namen der App, die vorn ist. Tastatur, Leisten und die eigenen Fenster zählen nicht. */
+    override fun onAccessibilityEvent(e: AccessibilityEvent?) {
+        if (e?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val p = e.packageName?.toString() ?: return
+        if (p == "com.android.systemui" || p == "android") return
+        if (p == packageName && e.className?.toString() !in setOf(MainActivity::class.java.name, LockActivity::class.java.name)) return
+        if (android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)?.startsWith(p + "/") == true) return
+        front = p
+        // Bei jedem App-Wechsel prüfen, ob Insel und Griff noch richtig sitzen.
+        handler.removeCallbacks(settle); handler.postDelayed(settle, 250)
+    }
     override fun onInterrupt() {}
 
     override fun onKeyEvent(e: KeyEvent): Boolean {
         val dir = VolumeView.direction(e)
         if (dir == 0) return false
         if (e.action == KeyEvent.ACTION_UP) { val mine = held != 0; held = 0; handler.removeCallbacks(repeat); return mine }
+        (application as TagesApp).model.timers.let { if (it.ringing) { it.stop(); return true } }
         if (!VolumeView.mayHandle(this)) return false
         held = dir
         bar().step(dir)
@@ -225,6 +272,10 @@ class VolumeKeys : AccessibilityService() {
 
     companion object {
         var live by androidx.compose.runtime.mutableStateOf<VolumeKeys?>(null); private set
+        /** Die App, die gerade vorn ist. Steht nur im Speicher. */
+        var front by androidx.compose.runtime.mutableStateOf<String?>(null); private set
+        /** Die Zentrale liegt gerade als Fenster über allem. */
+        var panelOpen by androidx.compose.runtime.mutableStateOf(false)
         fun allowed(c: Context) = android.provider.Settings.Secure.getString(c.contentResolver, "enabled_accessibility_services")?.contains(c.packageName + "/") == true
     }
 }

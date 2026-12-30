@@ -68,6 +68,16 @@ class LockActivity : ComponentActivity() {
     var charging by mutableStateOf(false); private set
     var torch by mutableStateOf(false); private set
     var lift by mutableFloatStateOf(0f)
+    /** Liegt gerade vorn, dann darf der Griff am oberen Rand die Zentrale öffnen. */
+    var front = false; private set
+    /** Die Zentrale ohne Bedienungshilfe, sonst schwebt sie als eigenes Fenster. */
+    var panel by mutableStateOf<PanelHost?>(null); private set
+    fun openPanel() {
+        if (!model.design.panel || !model.design.lockPanel || panel != null) return
+        model.buzz()
+        if (VolumeKeys.live?.showPanel() != true) panel = PanelHost(this, false) { shutPanel() }
+    }
+    private fun shutPanel() { panel?.end(); panel = null }
     private val cameras by lazy { getSystemService(CameraManager::class.java) }
     private val torchWatcher = object : CameraManager.TorchCallback() { override fun onTorchModeChanged(id: String, on: Boolean) { torch = on } }
 
@@ -83,6 +93,7 @@ class LockActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        live = this
         setShowWhenLocked(true)
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(bars, bars)
@@ -99,7 +110,8 @@ class LockActivity : ComponentActivity() {
         runCatching { cameras.registerTorchCallback(torchWatcher, null) }
     }
 
-    override fun onDestroy() { unregisterReceiver(events); runCatching { cameras.unregisterTorchCallback(torchWatcher) }; super.onDestroy() }
+    override fun onStop() { shutPanel(); super.onStop() }
+    override fun onDestroy() { if (live === this) live = null; unregisterReceiver(events); runCatching { cameras.unregisterTorchCallback(torchWatcher) }; super.onDestroy() }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); lift = 0f }
 
     override fun onResume() {
@@ -109,12 +121,14 @@ class LockActivity : ComponentActivity() {
         volume.design = model.design
         scene.saving = model.saving || getSystemService(android.os.PowerManager::class.java).isPowerSaveMode
         scene.running = true
+        front = true; VolumeKeys.live?.recheck()
         tick()
     }
-    override fun onPause() { scene.running = false; super.onPause() }
+    override fun onPause() { scene.running = false; front = false; VolumeKeys.live?.recheck(); super.onPause() }
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         val dir = VolumeView.direction(e)
+        if (dir != 0 && model.timers.ringing) { model.timers.stop(); return true }
         if (dir == 0 || !VolumeView.mayHandle(this)) return super.dispatchKeyEvent(e)
         if (e.action == KeyEvent.ACTION_DOWN) volume.step(dir)
         return true
@@ -137,6 +151,8 @@ class LockActivity : ComponentActivity() {
 
     fun toggleTorch() { runCatching { cameras.cameraIdList.firstOrNull { cameras.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }?.let { cameras.setTorchMode(it, !torch) } } }
     fun camera() { runCatching { startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE)) } }
+
+    companion object { @android.annotation.SuppressLint("StaticFieldLeak") var live: LockActivity? = null; private set }
 }
 
 @Composable
@@ -144,12 +160,18 @@ private fun LockUi(a: LockActivity) {
     val m = a.model
     val d = m.design
     val reach = 420f
-    BackHandler { }
+    LaunchedEffect(Unit) { snapshotFlow { m.sky }.collect { a.scene.weather = it } }
+    LaunchedEffect(Unit) { snapshotFlow { m.life(a.now) }.collect { a.scene.life = it } }
+    BackHandler { a.panel?.back() }
+    LaunchedEffect(Unit) { snapshotFlow { VolumeKeys.panelOpen || a.panel != null }.collect { a.scene.calm = it } }
     Box(Modifier.fillMaxSize()) {
         AndroidView({ a.scene }, Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().pointerInput(Unit) {
-            var v = 0f
-            detectVerticalDragGestures(onDragStart = { v = 0f }, onDragCancel = { a.lift = 0f }, onDragEnd = { if (a.lift > .35f || v < -18) { a.lift = 1f; a.unlock() } else a.lift = 0f }) { c, dy ->
+            var v = 0f; var down = 0f
+            detectVerticalDragGestures(onDragStart = { v = 0f; down = 0f }, onDragCancel = { a.lift = 0f }, onDragEnd = { if (a.lift > .35f || v < -18) { a.lift = 1f; a.unlock() } else a.lift = 0f }) { c, dy ->
+                // Nach unten kommt die Zentrale, nach oben geht es zum Entsperren.
+                down = if (a.lift > 0 || dy < 0) 0f else down + dy
+                if (down > 36 * density) { down = Float.NEGATIVE_INFINITY; a.openPanel() }
                 v = dy; a.lift = (a.lift - dy / (reach * density / 2)).coerceIn(0f, 1f); c.consume()
             }
         })
@@ -158,6 +180,12 @@ private fun LockUi(a: LockActivity) {
             Text(java.text.SimpleDateFormat(DateFormat.getBestDateTimePattern(Locale.GERMANY, "EEEEdMMMM"), Locale.GERMANY).format(Date(a.now)), Modifier.padding(top = 44.dp), fontSize = 19.sp, style = TextStyle(shadow = Shade))
             ClockText(a.now, d.lockFont, d.lockClockSize)
             LockCards(m, a.battery, a.charging, a.now, Modifier.padding(top = 14.dp))
+            m.timers.now?.let { t ->
+                Row(Modifier.padding(top = 12.dp).fillMaxWidth().card(24.dp).padding(18.dp, 8.dp, 8.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (m.timers.ringing) "Timer fertig" else remaining(t), Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Light, maxLines = 1)
+                    Pill("Stopp", Modifier) { m.timers.stop() }
+                }
+            }
             if (d.lockMusic) MusicCard(m.media, Modifier.padding(top = 12.dp).fillMaxWidth()) { a.unlock { runCatching { m.media.openApp()?.send() } } }
             if (d.lockNotes) Column(Modifier.padding(top = 12.dp), Arrangement.spacedBy(8.dp)) {
                 val list = m.lockNotes
@@ -178,6 +206,7 @@ private fun LockUi(a: LockActivity) {
                 if (d.lockButtons) GlyphButton(Glyphs.camera, "Kamera", 26.dp, Modifier.card(23.dp)) { a.camera() }
             }
         }
+        a.panel?.let { PanelUi(it) }
     }
 }
 

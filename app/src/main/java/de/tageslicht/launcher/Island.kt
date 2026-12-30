@@ -26,6 +26,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -68,7 +70,7 @@ private class Owner : LifecycleOwner, SavedStateRegistryOwner {
     fun end() { reg.currentState = Lifecycle.State.DESTROYED }
 }
 
-enum class Isle(val situation: String) { WEG("ruhe"), PUNKT("ruhe"), RUHE("ruhe"), FREI("ruhe"), MUSIK("musik"), ANRUF("anruf"), HINWEIS_KLEIN("hinweis"), HINWEIS("hinweis"), MUSIK_GROSS("musik"), ANRUF_GROSS("anruf"), ZULETZT("musik");
+enum class Isle(val situation: String) { WEG("ruhe"), PUNKT("ruhe"), RUHE("ruhe"), FREI("ruhe"), MUSIK("musik"), ANRUF("anruf"), HINWEIS_KLEIN("hinweis"), TIMER("timer"), GERAET("geraet"), HINWEIS("hinweis"), MUSIK_GROSS("musik"), ANRUF_GROSS("anruf"), ZULETZT("musik"), TIMER_GROSS("timer");
     val big get() = this >= HINWEIS
 }
 
@@ -90,7 +92,24 @@ class Island(private val s: VolumeKeys) {
     var reading by mutableStateOf<Note?>(null)
     fun fold() { open = false; reading = null }
     fun openNote(n: Note) { reading = null; model.showPop(null); n.intent?.go(s); if (n.autoCancel) NoteService.dismiss(n.key) }
+    /** Ladekabel oder Kopfhörer, gerade eben angesteckt. */
+    class Plugged(val name: String, val level: Int?)
+    var plugged by mutableStateOf<Plugged?>(null)
+    private val sounds = s.getSystemService(android.media.AudioManager::class.java)
+    private var known = false
+    private val devices = object : android.media.AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(list: Array<out android.media.AudioDeviceInfo>) {
+            // Der erste Aufruf zählt nur auf, was schon da ist.
+            if (!known) { known = true; return }
+            // A2DP, Klinke mit und ohne Mikrofon, USB, Hörgerät und Bluetooth LE.
+            val d = list.firstOrNull { it.isSink && it.type in setOf(8, 3, 4, 22, 23, 26) } ?: return
+            val own = d.productName?.toString().orEmpty()
+            plugged = Plugged(if (d.type == 3 || d.type == 4 || own.isBlank() || own == Build.MODEL) "Kopfhörer" else own, null)
+        }
+    }
     var allowed by mutableStateOf(false); private set
+    /** Zählt, wie oft die Insel nach einer Pause wiederkam. */
+    var back by mutableIntStateOf(0); private set
     private var bars = true
     private var screen = true
     /** Kameraloch in dp, Mitte und Höhe. Ohne Loch sitzt die Insel einfach oben in der Mitte. */
@@ -99,6 +118,9 @@ class Island(private val s: VolumeKeys) {
     var holeH by mutableFloatStateOf(0f); private set
     var width by mutableFloatStateOf(0f); private set
     private var barHeight = 0
+    /** Bis dahin blendet Android im Vollbild seine Statusleiste ein. */
+    private var wideUntil = 0L
+    private val narrow = Runnable { check() }
 
     private val frame = object : FrameLayout(s) {
         override fun dispatchTouchEvent(e: MotionEvent): Boolean {
@@ -127,9 +149,10 @@ class Island(private val s: VolumeKeys) {
     private val events = object : BroadcastReceiver() {
         @Suppress("DEPRECATION")
         override fun onReceive(c: Context, i: Intent) {
+            if (i.action == Intent.ACTION_POWER_CONNECTED) { plugged = Plugged("Lädt", model.level); return }
             // Home oder App-Übersicht gedrückt: die Zentrale geht mit zu.
             if (i.action == Intent.ACTION_CLOSE_SYSTEM_DIALOGS) { if (i.getStringExtra("reason") in setOf("homekey", "recentapps")) host?.closing = true; return }
-            screen = i.action != Intent.ACTION_SCREEN_OFF; if (!screen) { closePanel(); fold(); model.showPop(null) }; check() }
+            screen = i.action != Intent.ACTION_SCREEN_OFF; if (!screen) { closePanel(); fold(); model.showPop(null) }; host?.let { it.checks++ }; check(); for (t in longArrayOf(400, 1500, 4000)) frame.postDelayed({ check() }, t) }
     }
 
     fun start() {
@@ -149,24 +172,33 @@ class Island(private val s: VolumeKeys) {
                 if (a == null || used == a.downTime) return true
                 val x = b.rawX - a.rawX; val y = b.rawY - a.rawY
                 if (y > 10 * density && y > kotlin.math.abs(x)) { used = a.downTime; if (model.design.panelAll) panel() }
-                else if (y < -10 * density && -y > kotlin.math.abs(x)) { used = a.downTime; model.showPop(null) }
-                else if (kotlin.math.abs(x) > 40 * density && model.media.track != null) { used = a.downTime; model.buzz(); if (x < 0) model.media.next() else model.media.previous() }
+                else if (y < -10 * density && -y > kotlin.math.abs(x)) { used = a.downTime; model.buzz(); hide() }
+                else if (kotlin.math.abs(x) > 30 * density) { used = a.downTime; model.buzz(); hide() }
                 return true
             }
         })
-        touch.setOnTouchListener { _, e -> if (e.actionMasked != MotionEvent.ACTION_OUTSIDE) taps.onTouchEvent(e); true }
-        var y0 = 0f; var done = false
+        var y0 = 0f; var x0 = 0f; var done = false
+        // Greift Android nach der Geste, um die eigene Leiste zu öffnen, kommt nur noch ein Abbruch an. Auch der zählt.
+        fun taken(e: MotionEvent) = e.actionMasked == MotionEvent.ACTION_CANCEL && e.rawY - y0 > 1.5f * density && e.rawY - y0 > kotlin.math.abs(e.rawX - x0)
+        touch.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) { y0 = e.rawY; x0 = e.rawX }
+            if (taken(e) && model.design.panelAll && sheet == null) panel()
+            if (e.actionMasked != MotionEvent.ACTION_OUTSIDE) taps.onTouchEvent(e)
+            true
+        }
         strip.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { y0 = e.rawY; done = false }
-                MotionEvent.ACTION_MOVE, MotionEvent.ACTION_CANCEL -> if (!done && e.rawY - y0 > 10 * density) { done = true; panel() }
+                MotionEvent.ACTION_DOWN -> { y0 = e.rawY; x0 = e.rawX; done = false }
+                MotionEvent.ACTION_UP -> if (!bars && !done && e.rawY - y0 > 4 * density) { wideUntil = android.os.SystemClock.uptimeMillis() + 3500; frame.removeCallbacks(narrow); check(); frame.postDelayed(narrow, 3600) }
+                MotionEvent.ACTION_MOVE, MotionEvent.ACTION_CANCEL -> if (!done && (e.rawY - y0 > (if (bars) 6 else 28) * density || taken(e))) { done = true; panel() }
             }
             true
         }
         measure()
         watchBars()
         runCatching { wm.addView(strip, stripLp); wm.addView(frame, frameLp); wm.addView(touch, touchLp); added = true }
-        androidx.core.content.ContextCompat.registerReceiver(s, events, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT); @Suppress("DEPRECATION") addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS) }, androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
+        androidx.core.content.ContextCompat.registerReceiver(s, events, IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT); addAction(Intent.ACTION_POWER_CONNECTED); @Suppress("DEPRECATION") addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS) }, androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
+        known = false; runCatching { sounds.registerAudioDeviceCallback(devices, android.os.Handler(android.os.Looper.getMainLooper())) }
         check()
     }
 
@@ -188,6 +220,7 @@ class Island(private val s: VolumeKeys) {
         if (!added) return
         added = false
         runCatching { s.unregisterReceiver(events) }
+        runCatching { sounds.unregisterAudioDeviceCallback(devices) }
         closePanel()
         owner.end()
         for (v in listOf(strip, frame, touch)) runCatching { wm.removeView(v) }
@@ -208,15 +241,21 @@ class Island(private val s: VolumeKeys) {
         if (holeY == 0f) holeY = barHeight / density / 2
     }
 
-    /** Gesperrt zeigt die Insel nichts, dort gibt es den Sperrbildschirm. */
+    /** Gesperrt zeigt die Insel nichts, dort gibt es den Sperrbildschirm. Nur der Griff für die Zentrale bleibt. */
     fun check() {
         watchBars()
+        if (probing && Build.VERSION.SDK_INT >= 30) probe.rootWindowInsets?.let { bars = it.isVisible(WindowInsets.Type.statusBars()) }
         val portrait = s.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-        val ok = screen && bars && portrait && !s.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        val awake = screen && portrait && !s.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        val ok = awake && bars
+        // Während der Pause zeichnet Compose nichts und bemerkt die Rückkehr nicht. Ohne diesen Anstoß bliebe die Tippfläche weg.
+        if (ok && !allowed) back++
         allowed = ok
         owner.awake(ok)
         if (!added) return
-        val h = if (ok && model.design.panel && model.design.panelAll) barHeight else 0
+        val lock = screen && portrait && !ok && LockActivity.live?.front == true && model.design.lockPanel
+        // Im Vollbild bleibt nur ein schmaler Rand, damit Knöpfe oben im Spiel bedienbar sind. Nach der ersten Berührung wird er kurz breiter.
+        val h = when { !model.design.panel -> 0; lock || ok && model.design.panelAll -> barHeight; awake && model.design.panelAll -> if (wideUntil > android.os.SystemClock.uptimeMillis()) barHeight else (14 * density).toInt(); else -> 0 }
         strip.visibility = if (h > 0) View.VISIBLE else View.GONE
         if (h > 0 && stripLp.height != h) { stripLp.height = h; runCatching { wm.updateViewLayout(strip, stripLp) } }
         if (!ok) place(Isle.WEG, 0f, 0f, 0f, 0f)
@@ -236,7 +275,11 @@ class Island(private val s: VolumeKeys) {
 
     /** Musik aus versteckten Apps verrät die Insel nicht. */
     fun lastHeard() = model.media.last?.takeIf { l -> model.design.isle("musik") != "aus" && model.hidden.none { it.startsWith(l.pkg + "/") } }
-    private fun tapped() { val n = model.pop; if (n != null) { model.showPop(null); reading = n } else if (model.call != null || model.media.track != null || lastHeard() != null) open = true else panel() }
+    /** Weggewischte Musik oder ein weggewischter Anruf. Ein Tipp auf die Kamera holt beides zurück. */
+    var away by mutableStateOf<String?>(null)
+    fun running() = model.call?.key ?: model.media.track?.let { "musik" } ?: model.timers.now?.let { "timer" }
+    fun hide() { if (reading != null || model.pop != null) { reading = null; model.showPop(null) } else away = running(); open = false }
+    private fun tapped() { if (away != null && away == running() && model.pop == null) { away = null; model.buzz(); return }; val n = model.pop; if (n != null) { model.showPop(null); reading = n } else if (model.call != null || model.media.track != null || model.timers.now != null || lastHeard() != null) open = true else panel() }
     fun openApp() { open = false; (model.call?.open ?: model.media.openApp())?.go(s) }
 
     private var sheet: FrameLayout? = null
@@ -244,14 +287,22 @@ class Island(private val s: VolumeKeys) {
     /** Die Zentrale als Fenster über allem, auch über Androids eigener Leiste. */
     fun showPanel(): Boolean {
         if (!added || !screen) return false
-        if (sheet != null) return true
+        // Schließt sie sich gerade, geht sie gleich wieder auf.
+        if (sheet != null) { if (host?.closing == true) closePanel() else return true }
         val life = Owner()
         var box: FrameLayout? = null
         val h = PanelHost(s, true) { closePanel() }
         box = object : FrameLayout(s) {
             override fun dispatchKeyEvent(e: android.view.KeyEvent): Boolean {
-                if (e.keyCode == android.view.KeyEvent.KEYCODE_BACK) { if (e.action == android.view.KeyEvent.ACTION_UP) h.closing = true; return true }
+                if (e.keyCode == android.view.KeyEvent.KEYCODE_BACK) { if (e.action == android.view.KeyEvent.ACTION_UP) h.back(); return true }
                 return super.dispatchKeyEvent(e)
+            }
+            private var from = 0f; private var again = false
+            override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+                // Sie geht gerade zu und wird vom oberen Rand schon wieder heruntergezogen.
+                if (e.actionMasked == MotionEvent.ACTION_DOWN) { from = e.rawY; again = false }
+                if (!again && h.closing && from < 48 * density && e.rawY - from > 6 * density) { again = true; frame.post { showPanel() } }
+                return again || super.dispatchTouchEvent(e)
             }
             override fun onWindowFocusChanged(has: Boolean) { super.onWindowFocusChanged(has); if (has) h.checks++ }
         }
@@ -260,13 +311,22 @@ class Island(private val s: VolumeKeys) {
         box.tag = life
         val lp = params(MATCH_PARENT, MATCH_PARENT, 0)
         lp.flags = FLAG_LAYOUT_IN_SCREEN or FLAG_LAYOUT_NO_LIMITS or FLAG_HARDWARE_ACCELERATED
-        if (Build.VERSION.SDK_INT >= 31) { lp.flags = lp.flags or FLAG_BLUR_BEHIND; lp.blurBehindRadius = 60 }
         if (runCatching { wm.addView(box, lp) }.isFailure) { life.end(); h.end(); return false }
-        if (Build.VERSION.SDK_INT >= 33) box.findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { h.closing = true }
-        sheet = box; host = h
+        if (Build.VERSION.SDK_INT >= 33) box.findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { h.back() }
+        sheet = box; host = h; VolumeKeys.panelOpen = true
         return true
     }
-    fun closePanel() { val b = sheet ?: return; sheet = null; host?.end(); host = null; (b.tag as Owner).end(); runCatching { wm.removeView(b) }; s.closeShade() }
+    /** Nach dem Entsperren geht es in der Zentrale dort weiter, wo man war. */
+    fun reopen(then: PanelHost.() -> Unit): Boolean = showPanel().also { if (it) frame.postDelayed({ host?.then() }, 500) }
+    /** Beim Schließen gehen Berührungen schon durch, sonst schluckt das Fenster den nächsten Wisch. */
+    fun releasePanel() { val b = sheet ?: return; val lp = b.layoutParams as? WindowManager.LayoutParams ?: return; lp.flags = lp.flags or FLAG_NOT_TOUCHABLE or FLAG_NOT_FOCUSABLE; runCatching { wm.updateViewLayout(b, lp) } }
+    /** Ohne Fokus geht die Zurück-Taste an die Seite hinter der Zentrale. */
+    fun focusPanel(on: Boolean) {
+        val b = sheet ?: return; val lp = b.layoutParams as? WindowManager.LayoutParams ?: return
+        lp.flags = if (on) lp.flags and FLAG_NOT_FOCUSABLE.inv() else lp.flags or FLAG_NOT_FOCUSABLE
+        runCatching { wm.updateViewLayout(b, lp) }
+    }
+    fun closePanel() { val b = sheet ?: return; sheet = null; VolumeKeys.panelOpen = false; host?.end(); host = null; (b.tag as Owner).end(); runCatching { wm.removeView(b) }; s.closeShade() }
     fun panel() { open = false; if (model.design.panel) PanelActivity.show(s) else s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS) }
     val saving get() = model.saving || s.getSystemService(PowerManager::class.java).isPowerSaveMode
     val context: Context get() = s
@@ -279,6 +339,11 @@ private fun IslandUi(h: Island) {
     val call = if (sample != null) remember { Call("probe", "", "Anna", "Telefon", false, System.currentTimeMillis() - 83_000, null, android.app.PendingIntent.getActivity(h.context, 0, Intent(), android.app.PendingIntent.FLAG_IMMUTABLE), emptyList(), null) } else m.call
     val track = if (sample != null) remember { Track("Lichter der Stadt", "Beispiel", null, true, 200_000, 70_000, android.os.SystemClock.elapsedRealtime(), 1f) } else m.media.track
     val reading = h.reading
+    val ringing = m.timers.ringing
+    val timer = if (sample != null) remember { Countdown(System.currentTimeMillis() + 272_000, 300_000) } else m.timers.now
+    val plugged = if (sample != null) remember { Island.Plugged("Lädt", 82) } else h.plugged
+    LaunchedEffect(h.plugged) { if (h.plugged != null) { delay(4000); h.plugged = null } }
+    LaunchedEffect(ringing) { if (ringing) h.reading = null else if (m.timers.now == null) h.open = false }
     val pop = if (sample != null) remember { Note("probe", m.apps.firstOrNull()?.component?.packageName ?: "", "Beispiel", "Anna", "Kommst du heute ins Kino?", false, null, false, "Kommst du heute ins Kino? Der Film fängt um acht an, ich habe schon zwei Karten.") } else reading ?: m.pop
     var peek by remember { mutableStateOf(false) }
     LaunchedEffect(track?.title, track?.playing) { if (track?.playing == true && d.isle("musik") == "gross") { peek = true; try { delay(4500) } finally { peek = false } } }
@@ -290,19 +355,30 @@ private fun IslandUi(h: Island) {
     LaunchedEffect(call?.key, call?.incoming) { if (call == null) { hushed = null; h.open = false } }
     // Nach einer Pause bleibt die Musik noch kurz stehen, falls es gleich weitergeht.
     var warm by remember { mutableStateOf(false) }
-    LaunchedEffect(track?.playing) { if (track?.playing == true) warm = true else { delay(30_000); warm = false } }
-    val last = if (h.open && track == null) h.lastHeard() else null
+    // Ist die App selbst vorn, etwa bei einem Video, bleibt die Insel weg. Sie kommt erst, wenn im Hintergrund weiterläuft.
+    val seen = m.media.pkg != null && m.media.pkg == VolumeKeys.front
+    LaunchedEffect(track?.playing, seen) {
+        if (seen) warm = false else if (track?.playing == true) { delay(700); warm = true } else { delay(30_000); warm = false }
+        if (!warm && h.away == "musik") h.away = null
+    }
+    LaunchedEffect(call?.key, track == null, timer == null) { if (h.away != h.running()) h.away = null }
+    val last = if (h.open && track == null && timer == null) h.lastHeard() else null
     val mode = when {
         !d.island || !h.allowed -> Isle.WEG
         sample != null -> sample
         reading != null -> Isle.HINWEIS
-        call?.incoming == true && hushed != call.key && d.isle("anruf") != "aus" -> if (d.isle("anruf") == "gross" || h.open) Isle.ANRUF_GROSS else Isle.ANRUF
+        call?.incoming == true && h.away != call.key && hushed != call.key && d.isle("anruf") != "aus" -> if (d.isle("anruf") == "gross" || h.open) Isle.ANRUF_GROSS else Isle.ANRUF
         pop != null && d.isle("hinweis") != "aus" -> if (d.isle("hinweis") == "gross") Isle.HINWEIS else Isle.HINWEIS_KLEIN
+        ringing -> Isle.TIMER_GROSS
+        plugged != null && d.isle("geraet") != "aus" -> Isle.GERAET
+        h.away != null && h.away == h.running() -> Isle.FREI
         h.open && call != null -> Isle.ANRUF_GROSS
+        h.open && timer != null && (track == null || !warm) -> Isle.TIMER_GROSS
         h.open && track != null -> Isle.MUSIK_GROSS
         call != null && d.isle("anruf") != "aus" -> Isle.ANRUF
         last != null -> Isle.ZULETZT
-        track != null && (track.playing || warm) && d.isle("musik") != "aus" -> if (peek) Isle.MUSIK_GROSS else Isle.MUSIK
+        track != null && (warm || sample != null) && d.isle("musik") != "aus" -> if (peek) Isle.MUSIK_GROSS else Isle.MUSIK
+        timer != null && d.isle("timer") != "aus" -> Isle.TIMER
         else -> when (d.isle("ruhe")) { "aus" -> Isle.FREI; "punkt" -> Isle.PUNKT; else -> Isle.RUHE }
     }
     val sit = mode.situation
@@ -311,16 +387,16 @@ private fun IslandUi(h: Island) {
     // Unterkante der Kamera, darunter beginnt der Inhalt. Sitzt die Insel tiefer, stört die Kamera nicht mehr.
     val head = (h.holeY + h.holeH / 2 - top).coerceAtLeast(8f) + 4
     val wide = minOf(h.width - 20, 400f) * d.isleSize("B", sit)
-    val w = when (mode) { Isle.WEG, Isle.FREI -> 0f; Isle.PUNKT -> low; Isle.RUHE -> maxOf(low * 2.4f, 84f) * d.isleSize("W", sit); Isle.MUSIK, Isle.ANRUF, Isle.HINWEIS_KLEIN -> 178f * d.isleSize("W", sit); else -> wide }.coerceAtMost(h.width - 8)
+    val w = when (mode) { Isle.WEG, Isle.FREI -> 0f; Isle.PUNKT -> low; Isle.RUHE -> maxOf(low * 2.4f, 84f) * d.isleSize("W", sit); Isle.MUSIK, Isle.ANRUF, Isle.HINWEIS_KLEIN, Isle.TIMER, Isle.GERAET -> 178f * d.isleSize("W", sit); else -> wide }.coerceAtMost(h.width - 8)
     val measure = androidx.compose.ui.text.rememberTextMeasurer()
     val px = androidx.compose.ui.platform.LocalDensity.current
     // So hoch, wie der ganze Text braucht.
     val lines = if (mode == Isle.HINWEIS && pop != null) remember(pop, w) { with(px) { measure.measure(pop.full.ifBlank { pop.app }, NoteText, maxLines = 9, overflow = TextOverflow.Ellipsis, constraints = androidx.compose.ui.unit.Constraints(maxWidth = (w - 88).coerceAtLeast(40f).dp.roundToPx())).size.height.toDp().value } } else 0f
-    val tall = when (mode) { Isle.WEG, Isle.FREI -> 0f; Isle.HINWEIS -> head + maxOf(48f, 40 + lines) + 14 + if (pop?.actions.isNullOrEmpty()) 0 else 46; Isle.MUSIK_GROSS -> head + if ((track?.duration ?: 0) > 0) 212 else 160; Isle.ANRUF_GROSS -> head + if (call?.more.isNullOrEmpty()) 78 else 122; Isle.ZULETZT -> head + 88; else -> low }
+    val tall = when (mode) { Isle.WEG, Isle.FREI -> 0f; Isle.HINWEIS -> head + maxOf(48f, 40 + lines) + 14 + if (pop?.actions.isNullOrEmpty()) 0 else 46; Isle.MUSIK_GROSS -> head + if ((track?.duration ?: 0) > 0) 212 else 160; Isle.ANRUF_GROSS -> head + if (call?.more.isNullOrEmpty()) 78 else 122; Isle.ZULETZT, Isle.TIMER_GROSS -> head + 88; else -> low }
     val x = (h.holeX + d.isleX - w / 2).coerceIn(4f, maxOf(4f, h.width - w - 4))
     val soft = spring<Dp>(.74f, 380f)
     val aw by animateDpAsState(w.dp, soft, label = ""); val ah by animateDpAsState(tall.dp, soft, label = ""); val ax by animateDpAsState((if (w == 0f) h.holeX else x).dp, soft, label = "")
-    LaunchedEffect(mode, x, top, w, tall, sample != null) {
+    LaunchedEffect(mode, x, top, w, tall, sample != null, h.back) {
         // Größer sofort, kleiner erst nach der Bewegung, sonst würde die Insel abgeschnitten.
         if (!mode.big) delay(420)
         // Unsichtbar heißt nicht weg: ein Tipp auf die Kamera holt die Musik zurück.
@@ -329,14 +405,34 @@ private fun IslandUi(h: Island) {
     if (aw < 6.dp) return
     val shape = RoundedCornerShape(minOf(ah / 2, 34.dp))
     // Die äußere Box fängt die feste Fenstergröße ab, sonst würde die Insel darauf gestreckt.
-    Box(Modifier.fillMaxSize()) { Box(Modifier.offset(ax, top.dp).size(aw, ah.coerceAtLeast(1.dp)).clip(shape).background(Color.Black).then(if (d.islandLook && mode.big) Modifier.card(34.dp, solid = true) else Modifier.border(1.dp, if (mode.big) Color(d.tint).copy(.35f) else Color.White.copy(.07f), shape))
+    // Neben der großen Insel: Antippen klappt sie zu, Herunterziehen öffnet trotzdem die Zentrale.
+    Box(Modifier.fillMaxSize().pointerInput(mode) { if (mode.big) { var t = 0f; detectVerticalDragGestures(onDragStart = { t = 0f }) { c, y -> t += y; c.consume(); if (t > 24.dp.toPx() && d.panelAll) { t = Float.NEGATIVE_INFINITY; h.fold(); h.panel() } } } }.pointerInput(mode) { if (mode.big) detectTapGestures { h.fold(); m.showPop(null) } }) { Box(Modifier.offset(ax, top.dp).size(aw, ah.coerceAtLeast(1.dp)).clip(shape).background(Color.Black).then(if (d.islandLook && mode.big) Modifier.card(34.dp, solid = true) else Modifier.border(1.dp, if (mode.big) Color(d.tint).copy(.35f) else Color.White.copy(.07f), shape))
+        .pointerInput(mode) { if (mode.big) { var t = 0f; detectHorizontalDragGestures(onDragStart = { t = 0f }, onDragEnd = { if (kotlin.math.abs(t) > 40.dp.toPx()) { m.buzz(); h.hide() } }) { c, x -> t += x; c.consume() } } }
         .pointerInput(mode) { if (mode.big) { var t = 0f; detectVerticalDragGestures(onDragStart = { t = 0f }, onDragEnd = { if (t < -16.dp.toPx()) { h.fold(); m.showPop(null); hushed = m.call?.key } }) { c, y -> t += y; c.consume() } } }) {
         AnimatedContent(mode, Modifier.fillMaxSize(), transitionSpec = { (fadeIn(tween(200, 90)) + scaleIn(tween(240, 60), .92f)) togetherWith fadeOut(tween(90)) }, label = "") { now ->
             when (now) {
                 Isle.MUSIK -> if (track != null) Row(Modifier.fillMaxSize().padding(horizontal = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     val s = (low - 10).dp
                     if (track.art != null) Image(track.art, null, Modifier.size(s).clip(RoundedCornerShape(8.dp))) else Image(Glyphs.note, null, Modifier.padding(start = 4.dp).size(18.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color(d.tint)))
-                    Beat(h, track.playing, Modifier.padding(end = 6.dp).size(24.dp, 16.dp))
+                    // Läuft nebenbei ein Timer, steht seine Zeit statt der Balken da.
+                    if (timer != null && sample == null) Text(remaining(timer), Modifier.padding(end = 6.dp), fontSize = 14.sp, color = Color(d.tint), maxLines = 1) else Beat(h, track.playing, Modifier.padding(end = 6.dp).size(24.dp, 16.dp))
+                }
+                Isle.TIMER -> if (timer != null) Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Image(Glyphs.timer, null, Modifier.size(18.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color(d.tint)))
+                    Text(remaining(timer), color = Color(d.tint), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                }
+                Isle.GERAET -> if (plugged != null) Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    val color = if (plugged.level != null) Green else Color(d.tint)
+                    Image(if (plugged.level != null) Glyphs.bolt else Glyphs.headphones, null, Modifier.size(18.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(color))
+                    Text(plugged.level?.let { "$it %" } ?: plugged.name, Modifier.widthIn(max = ((w - h.holeH) / 2 - 16).coerceAtLeast(30f).dp), color = color, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Isle.TIMER_GROSS -> if (timer != null) Row(Modifier.fillMaxSize().padding(start = 22.dp, end = 14.dp, top = head.dp, bottom = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (ringing) "Timer" else "Noch", fontSize = 12.sp, lineHeight = 15.sp, color = Color(d.tint))
+                        Text(if (ringing) "Fertig!" else remaining(timer), fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Light, maxLines = 1, softWrap = false)
+                    }
+                    Box(Modifier.height(44.dp).clip(CircleShape).background(Color.White.copy(.14f)).clickable { m.timers.add(60_000) }.padding(horizontal = 16.dp), Alignment.Center) { Text("+1 min", fontSize = 14.sp, maxLines = 1) }
+                    Box(Modifier.height(44.dp).clip(CircleShape).background(Red).clickable { m.timers.stop(); h.open = false }.padding(horizontal = 18.dp), Alignment.Center) { Text("Stopp", fontSize = 14.sp, maxLines = 1) }
                 }
                 Isle.ANRUF -> if (call != null) Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     Image(Glyphs.phone, null, Modifier.size(16.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Green)); if (call.incoming) Text("Anruf", color = Green, fontSize = 14.sp) else Clock(call)

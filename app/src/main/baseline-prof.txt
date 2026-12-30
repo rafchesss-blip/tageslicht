@@ -1,0 +1,2 @@
+HSPLde/tageslicht/launcher/**->**(**)**
+Lde/tageslicht/launcher/**;

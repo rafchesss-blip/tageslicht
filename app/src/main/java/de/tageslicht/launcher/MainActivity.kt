@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         val dir = VolumeView.direction(e)
+        if (dir != 0 && model.timers.ringing) { model.timers.stop(); return true }
         if (dir == 0 || !VolumeView.mayHandle(this)) return super.dispatchKeyEvent(e)
         if (e.action == KeyEvent.ACTION_DOWN) volume.step(dir)
         return true

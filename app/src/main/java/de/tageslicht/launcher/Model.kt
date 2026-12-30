@@ -71,6 +71,9 @@ class Model(app: Application) {
     var lon by mutableStateOf(prefs.getString("lon", null)?.toDoubleOrNull()); private set
     var temperature by mutableStateOf<Int?>(null); private set
     var weatherText by mutableStateOf(""); private set
+    private var weatherCode by mutableStateOf<Int?>(null)
+    /** Was der Hintergrund zeigen soll. */
+    val sky get() = Weather.chosen(design.sky, weatherCode)
     var event by mutableStateOf<Event?>(null); private set
     var calendarAllowed by mutableStateOf(false); private set
     private var weatherAt = 0L
@@ -79,6 +82,82 @@ class Model(app: Application) {
     val visible get() = apps.filter { it.key !in hidden }
     val secret get() = apps.filter { it.key in hidden }
     fun slotApp(i: Int): App? = slots[i]?.let { k -> if (k in hidden) null else apps.find { it.key == k } }
+
+    val timers = Timers(app, prefs)
+    /** Akkustand in Prozent. */
+    var level by mutableStateOf(100); private set
+    fun life(now: Long) = Life(Life.season(design.season, now), design.alive, design.cityBeat && media.track?.playing == true, if (design.cityPower) (level + 4) / 5 / 20f else -1f)
+
+    var mode by mutableStateOf(prefs.getString("mode", "normal")!!); private set
+    /** Jeder Modus merkt sich Apps und Hintergründe selbst. Beim ersten Mal übernimmt er die Apps von jetzt. */
+    fun changeMode(to: String) {
+        if (to == mode) return
+        // Ganz am Anfang sind die Apps noch nicht verteilt, dann gibt es auch nichts zu merken.
+        val old = JSONObject().apply { if (prefs.contains("slots")) put("slots", JSONArray(slots.map { it ?: "" })) }.put("home", design.home.j).put("lock", design.lock.j)
+        val new = prefs.getString("mode_" + to, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+        fun scene(k: String, now: Backdrop) = new?.optJSONObject(k)?.let { Backdrop(it) } ?: Modes.SCENE[to]?.let { Backdrop(JSONObject().put("kind", it)) } ?: now
+        val home = scene("home", design.home); val lock = scene("lock", design.lock)
+        prefs.edit { putString("mode_" + mode, old.toString()); putString("mode", to) }
+        val hush = design.modeQuiet(to)
+        mode = to
+        new?.optJSONArray("slots")?.let { a -> saveSlots(List(16) { i -> a.optString(i, "").ifEmpty { null } }) }
+        change("home", home); change("lock", lock)
+        // „Nicht stören“ nimmt nur zurück, wer es selbst eingeschaltet hat.
+        val n = ctx.getSystemService(android.app.NotificationManager::class.java)
+        if (n.isNotificationPolicyAccessGranted) runCatching {
+            if (hush && n.currentInterruptionFilter == android.app.NotificationManager.INTERRUPTION_FILTER_ALL) { n.setInterruptionFilter(android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY); prefs.edit { putBoolean("hushed", true) } }
+            else if (!hush && prefs.getBoolean("hushed", false)) { n.setInterruptionFilter(android.app.NotificationManager.INTERRUPTION_FILTER_ALL); prefs.edit { putBoolean("hushed", false) } }
+        }
+    }
+    /** Wechselt nur an den Grenzen der Zeiten. Was man dazwischen von Hand wählt, bleibt. */
+    fun checkMode() {
+        val now = System.currentTimeMillis()
+        loadFree()
+        val want = Modes.at(design, now, free)
+        val before = prefs.getString("modeWant", null)
+        if (want != before) { prefs.edit { if (want == null) remove("modeWant") else putString("modeWant", want) }; if (want != null) changeMode(want) }
+        Alarms.set(ctx, Alarms.MODE, Modes.next(design, now, free))
+    }
+    /** Ferien und Feiertage des gewählten Bundeslands. */
+    var free by mutableStateOf(readFree()); private set
+    private var freeTry = 0L
+    private fun readFree(): List<FreeTime> = runCatching { val a = JSONArray(prefs.getString("free", "[]")); List(a.length()) { a.getJSONArray(it).run { FreeTime(getString(0), getString(1), getString(2)) } } }.getOrDefault(emptyList())
+    fun changeLand(code: String) { change("land", code); free = emptyList(); freeTry = 0; prefs.edit { remove("free"); remove("freeFor") }; checkMode() }
+    /** Holt die Termine einmal pro Woche, und nur wenn der Modus Schule von selbst wechselt. Übertragen wird nur das Bundesland. */
+    private fun loadFree() {
+        if (!Modes.auto(design, "schule") || !design.schoolFree) return
+        val now = System.currentTimeMillis()
+        if (now - freeTry < 10 * 60_000) return
+        if (design.land.isNotEmpty() && prefs.getString("freeFor", "") == design.land && now - prefs.getLong("freeAt", 0) in 0..7 * 86_400_000L) return
+        freeTry = now
+        scope.launch {
+            // Das Bundesland ergibt sich aus dem Ort fürs Wetter, wenn einer eingetragen ist.
+            if (design.land.isEmpty()) {
+                val here = place ?: return@launch
+                val state = runCatching { withContext(Dispatchers.IO) { get("https://geocoding-api.open-meteo.com/v1/search?count=1&language=de&name=" + URLEncoder.encode(here, "UTF-8")) } }.getOrNull()?.optJSONArray("results")?.optJSONObject(0)?.optString("admin1").orEmpty()
+                val code = Modes.LANDS.find { state.endsWith(it.second) }?.first ?: return@launch
+                if (design.land.isEmpty()) change("land", code)
+            }
+            val land = design.land
+            val c = java.util.Calendar.getInstance(); c.add(java.util.Calendar.DAY_OF_MONTH, -1); val a = Modes.day(c); c.add(java.util.Calendar.DAY_OF_MONTH, 400); val b = Modes.day(c)
+            val list = runCatching { withContext(Dispatchers.IO) { listOf("SchoolHolidays", "PublicHolidays").flatMap { what ->
+                val all = JSONArray(load("https://openholidaysapi.org/" + what + "?countryIsoCode=DE&languageIsoCode=DE&validFrom=" + a + "&validTo=" + b + "&subdivisionCode=DE-" + land))
+                List(all.length()) { all.getJSONObject(it).run { FreeTime(getString("startDate"), getString("endDate"), getJSONArray("name").getJSONObject(0).getString("text")) } }
+            } } }.getOrNull()
+            if (list.isNullOrEmpty() || land != design.land) return@launch
+            free = list.sortedBy { it.from }
+            prefs.edit { putString("free", JSONArray(free.map { JSONArray(listOf(it.from, it.to, it.name)) }).toString()); putString("freeFor", land); putLong("freeAt", now) }
+            checkMode()
+        }
+    }
+    fun changeModeTime(k: String, v: Any) { change(k, v); checkMode() }
+
+    private val steady = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            val v = i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1); val max = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+            if (v >= 0) level = v * 100 / max
+        }
+    }
 
     private val callback = object : LauncherApps.Callback() {
         override fun onPackageRemoved(p: String, u: UserHandle) = reload()
@@ -90,6 +169,8 @@ class Model(app: Application) {
 
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
+            // Die Einschalttaste stellt auch den Timer ab.
+            if (timers.ringing) timers.stop()
             turn++
             prefs.edit { putInt("turn", turn) }
             val quiet = ctx.getSystemService(AudioManager::class.java).mode == AudioManager.MODE_NORMAL
@@ -101,7 +182,12 @@ class Model(app: Application) {
     init {
         launcherApps.registerCallback(callback)
         app.registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        app.registerReceiver(steady, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         media.start()
+        // Wer seine Buttons schon sortiert hat, bekommt die neuen einmal hinten dran.
+        if (design.j.has("tiles") && !prefs.getBoolean("tiles39", false)) change("tiles", (design.tiles + listOf("timer", "modus")).distinct().joinToString(","))
+        prefs.edit { putBoolean("tiles39", true) }
+        checkMode()
         reload()
     }
 
@@ -265,6 +351,8 @@ class Model(app: Application) {
 
     fun refreshInfo() {
         loadEvent()
+        // Ohne Netz beim ersten Versuch kommen die Ferien später nach.
+        loadFree()
         if (System.currentTimeMillis() - weatherAt > 30 * 60_000) loadWeather()
     }
 
@@ -286,7 +374,7 @@ class Model(app: Application) {
 
     fun changePlace(name: String) = scope.launch {
         if (name.isBlank()) {
-            place = null; lat = null; lon = null; temperature = null
+            place = null; lat = null; lon = null; temperature = null; weatherCode = null
             prefs.edit { remove("place"); remove("lat"); remove("lon") }
             return@launch
         }
@@ -305,7 +393,8 @@ class Model(app: Application) {
             runCatching { withContext(Dispatchers.IO) { get("https://api.open-meteo.com/v1/forecast?latitude=$la&longitude=$lo&current=temperature_2m,weather_code") } }.onSuccess {
                 val c = it.getJSONObject("current")
                 temperature = c.getDouble("temperature_2m").roundToInt()
-                weatherText = when (c.getInt("weather_code")) {
+                weatherCode = c.getInt("weather_code")
+                weatherText = when (weatherCode!!) {
                     0 -> "Klar"; 1, 2 -> "Leicht bewölkt"; 3 -> "Bedeckt"; 45, 48 -> "Nebel"
                     in 51..57 -> "Nieselregen"; in 61..67 -> "Regen"; in 71..77 -> "Schnee"
                     in 80..82 -> "Schauer"; 85, 86 -> "Schneeschauer"; else -> "Gewitter"
@@ -315,9 +404,10 @@ class Model(app: Application) {
         }
     }
 
-    private fun get(url: String): JSONObject {
+    private fun get(url: String) = JSONObject(load(url))
+    private fun load(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 8000; c.readTimeout = 8000
-        try { return JSONObject(c.inputStream.bufferedReader().readText()) } finally { c.disconnect() }
+        try { return c.inputStream.bufferedReader().readText() } finally { c.disconnect() }
     }
 }

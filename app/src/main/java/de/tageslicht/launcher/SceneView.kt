@@ -33,7 +33,7 @@ class SceneView(context: Context) : View(context) {
     private class Building(val x: Float, val w: Float, val h: Float, val top: Float, val windows: List<FloatArray>)
 
     var backdrop = Backdrop(org.json.JSONObject())
-        set(v) { if (v.id != field.id) { field = v; loadPhoto(); placeChanged() } }
+        set(v) { if (v.id != field.id) { field = v; loadPhoto(); placeChanged(); listen() } }
     /** Laufende Nummer, wählt bei Fotos das Bild. */
     var turn = 0
         set(v) { if (v != field) { field = v; loadPhoto() } }
@@ -46,9 +46,22 @@ class SceneView(context: Context) : View(context) {
     var lat: Double? = null
     var lon: Double? = null
     var running = false
-        set(v) { field = v; if (v) { refreshTime(); invalidate() } }
+        set(v) { field = v; if (v) { refreshTime(); invalidate() }; listen() }
     var saving = false
-        set(v) { field = v; invalidate() }
+        set(v) { field = v; invalidate(); listen() }
+    /** Jahreszeit, Verkehr, Musik und Akku. */
+    var life = Life()
+        set(v) { if (v == field) return; val repaint = v.paintKey != field.paintKey; field = v; if (repaint) minute = -1; invalidate(); listen() }
+    private val alive by lazy { LifePainter() }
+    private var hearing = false
+    /** Hört nur mit, solange die Fenster wirklich tanzen. */
+    private fun listen() {
+        val want = running && !calm && !saving && life.beat && kind == "stadt"
+        if (want == hearing) return
+        hearing = want
+        if (want) AudioWave.start(context, this) else AudioWave.stop(this)
+    }
+    override fun onDetachedFromWindow() { if (hearing) { hearing = false; AudioWave.stop(this) }; super.onDetachedFromWindow() }
     var parallax = 0f
         set(v) { if (field != v) { field = v; invalidate() } }
 
@@ -60,7 +73,8 @@ class SceneView(context: Context) : View(context) {
     private val path = Path()
     private val src = Rect()
     private val dst = RectF()
-    private val start = SystemClock.uptimeMillis()
+    private var start = SystemClock.uptimeMillis()
+    private val mesh = FloatArray((ROWS + 1) * 4)
     private val rnd = Random(7)
     private val layers = List(3) { l ->
         buildList {
@@ -106,13 +120,59 @@ class SceneView(context: Context) : View(context) {
         val m = System.currentTimeMillis() / 60000
         if (width == 0 || m == minute) return
         minute = m
+        val fresh = !ready
         hour = if (backdrop.mood >= 0) backdrop.mood.toFloat() else Sun.sceneHour(lat, lon)
         // Nordlicht und Weltall sind immer Nacht, der Mond wandert trotzdem mit dem Tag.
         if (kind == "nordlicht" || kind == "weltall") hour = (21.5f + hour / 24 * 6) % 24
-        rebuild()
+        // Feuerwerk gibt es nur im Dunkeln.
+        if (life.fireworks && hour > 6 && hour < 21.5f) hour = 22.5f
+        if (!backdrop.hasBody) return
+        if (fresh) { order++; rebuild(); ready = true } else repaintLater()
     }
 
-    fun placeChanged() { minute = -1; refreshTime(); invalidate() }
+    /** Steht schon ein Bild, malt ein zweiter Maler das nächste im Hintergrund. So ruckelt es zur vollen Minute nicht. */
+    private var ready = false
+    private var order = 0
+    private var painter: SceneView? = null
+    private fun repaintLater() {
+        val p = painter ?: SceneView(context).also { painter = it }
+        val mine = ++order
+        val h = hour; val now = minute; val b = backdrop; val scale = u; val high = vh; val shore = water
+        val state = life
+        loader.execute {
+            p.life = state; p.backdrop = b; p.u = scale; p.vh = high; p.water = shore; p.hour = h; p.minute = now
+            p.canvases(); p.rebuild()
+            for (x in p.layerBitmaps) x?.prepareToDraw()
+            p.reflection?.prepareToDraw()
+            val done = Runnable { if (mine == order) { take(p); invalidate() } }
+            val gate = java.util.concurrent.CountDownLatch(1)
+            main.post { try { done.run() } finally { gate.countDown() } }
+            gate.await(2, java.util.concurrent.TimeUnit.SECONDS)
+        }
+    }
+    private fun take(p: SceneView) {
+        night = p.night; sky = p.sky; isDay = p.isDay; bodyX = p.bodyX; bodyY = p.bodyY; bodyColor = p.bodyColor
+        skyShader = p.skyShader; glowShader = p.glowShader; waterShader = p.waterShader
+        layerBitmaps = p.layerBitmaps; reflection = p.reflection
+    }
+    private fun canvases() {
+        layerBitmaps = Array(3) { Bitmap.createBitmap((440 * u).toInt(), (LAYER_H * u).toInt(), Bitmap.Config.ARGB_8888) }
+        reflection = Bitmap.createBitmap((440 * u / 2).toInt(), (((vh - water) * 1.25f + 4) * u / 2).toInt(), Bitmap.Config.ARGB_8888)
+    }
+
+    /** Echtes oder gewähltes Wetter, wird weich eingeblendet. Im Weltall gibt es keins. */
+    var weather = Weather.NONE
+        set(v) { if (v != field) { field = v; wetSince = SystemClock.uptimeMillis(); invalidate() } }
+    private var wetSince = 0L
+    private val painterOfSky by lazy { WeatherPainter() }
+    private fun wet() = if (saving) 1f else ((SystemClock.uptimeMillis() - wetSince) / 1500f).coerceIn(0f, 1f)
+
+    /** Hält die Szene an, solange etwas davor liegt. Das spart die meiste Rechenzeit. */
+    var calm = false
+        set(v) { if (v == field) return; val n = SystemClock.uptimeMillis(); if (v) frozen = n else start += n - frozen; field = v; if (!v) invalidate(); listen() }
+    private var frozen = 0L
+
+    fun placeChanged() { minute = -1; ready = false; refreshTime(); invalidate() }
 
     private fun loadPhoto() {
         val list = backdrop.photos
@@ -134,9 +194,8 @@ class SceneView(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         if (w == 0 || h == 0) return
         u = w / 390f; vh = h / u; water = vh * .758f
-        layerBitmaps = Array(3) { Bitmap.createBitmap((440 * u).toInt(), (LAYER_H * u).toInt(), Bitmap.Config.ARGB_8888) }
-        reflection = Bitmap.createBitmap((440 * u / 2).toInt(), (((vh - water) * 1.25f + 4) * u / 2).toInt(), Bitmap.Config.ARGB_8888)
-        minute = -1
+        canvases()
+        minute = -1; ready = false
         refreshTime()
     }
 
@@ -181,12 +240,14 @@ class SceneView(context: Context) : View(context) {
         }
         val wall = mix(sky[2], mix(0xFF203256.toInt(), 0xFF080B1E.toInt(), night), floatArrayOf(.42f, .7f, .94f)[l])
         val base = LAYER_H
+        val snow = mix(sky[2], mix(0xFFF7FAFF.toInt(), 0xFF7F8DB8.toInt(), night), floatArrayOf(.6f, .8f, .95f)[l])
         paint.color = wall
         if (l == 1) {
             path.rewind(); path.moveTo(261f, base); path.lineTo(265.5f, base - 210); path.lineTo(270.5f, base - 210); path.lineTo(275f, base); path.close()
             c.drawPath(path, paint)
             c.drawCircle(268f, base - 188, 12f, paint)
             c.drawRect(267f, base - 248, 269f, base - 206, paint)
+            if (life.snowy) { paint.color = snow; c.drawArc(256f, base - 200, 280f, base - 176, 205f, 130f, false, paint) }
             paint.color = alpha(0xFFFFD68C.toInt(), night * .9f)
             c.drawRect(258f, base - 189, 278f, base - 187, paint)
         }
@@ -196,8 +257,13 @@ class SceneView(context: Context) : View(context) {
             c.drawRect(o.x, y, o.x + o.w + .6f, base, paint)
             if (o.top > .75f) c.drawRect(o.x + o.w / 2 - 1, y - 16, o.x + o.w / 2 + 1, y, paint)
             else if (o.top < .22f) { path.rewind(); path.moveTo(o.x, y); path.lineTo(o.x + o.w / 2, y - 13); path.lineTo(o.x + o.w, y); path.close(); c.drawPath(path, paint) }
+            if (life.snowy) {
+                paint.color = snow
+                if (o.top < .22f) { paint.style = Paint.Style.STROKE; paint.strokeWidth = 3f; paint.strokeCap = Paint.Cap.ROUND; paint.strokeJoin = Paint.Join.ROUND; path.rewind(); path.moveTo(o.x + .5f, y - .5f); path.lineTo(o.x + o.w / 2, y - 13.5f); path.lineTo(o.x + o.w - .5f, y - .5f); c.drawPath(path, paint); paint.style = Paint.Style.FILL }
+                else c.drawRoundRect(o.x - 1, y - 2.8f, o.x + o.w + 1, y + 1.4f, 2f, 2f, paint)
+            }
             for (w in o.windows) {
-                val on = w[2] < night * .55f && sin(minute % 100000 * .12f + w[3] * 60) > -.85f
+                val on = w[2] < night * life.lit && sin(minute % 100000 * .12f + w[3] * 60) > -.85f
                 paint.color = if (on) alpha(if (w[3] > .8f) 0xFFAAD2FF.toInt() else 0xFFFFCD7D.toInt(), floatArrayOf(.5f, .7f, .9f)[l])
                 else alpha(Color.WHITE, .07f * (1 - night) + .015f)
                 c.drawRect(o.x + w[0], y + w[1], o.x + w[0] + 3.5f, y + w[1] + 5, paint)
@@ -244,8 +310,8 @@ class SceneView(context: Context) : View(context) {
         val col = tone(l, 0xFF2D4A5E.toInt(), 0xFF070D1A.toInt())
         when (l) {
             0 -> ridge(c, 11, 90f, 225f, 52f, col, true)
-            1 -> ridge(c, 5, 40f, 130f, 44f, col, false)
-            else -> { val r = Random(3); var x = -8f; while (x < 450) { pine(c, x, LAYER_H, 26 + r.nextFloat() * 42, mix(col, Color.BLACK, r.nextFloat() * .18f), false); x += 7 + r.nextFloat() * 9 } }
+            1 -> ridge(c, 5, 40f, 130f, 44f, col, life.snowy)
+            else -> { val r = Random(3); var x = -8f; while (x < 450) { val tall = 26 + r.nextFloat() * 42; val shade = mix(col, Color.BLACK, r.nextFloat() * .18f); pine(c, x, LAYER_H, tall, if (life.season == "herbst" && (tall * 7).toInt() % 3 == 0) mix(shade, 0xFFD07A2E.toInt(), .55f - .35f * night) else shade, life.snowy); x += 7 + r.nextFloat() * 9 } }
         }
     }
 
@@ -271,6 +337,7 @@ class SceneView(context: Context) : View(context) {
             0 -> { paint.color = col; c.drawOval(-70f, LAYER_H - 26, 130f, LAYER_H + 30, paint); c.drawOval(70f, LAYER_H - 14, 230f, LAYER_H + 20, paint) }
             1 -> {
                 paint.color = col; path.rewind(); path.moveTo(236f, LAYER_H); path.lineTo(256f, LAYER_H - 26); path.lineTo(290f, LAYER_H - 40); path.lineTo(340f, LAYER_H - 36); path.lineTo(450f, LAYER_H - 62); path.lineTo(450f, LAYER_H); path.close(); c.drawPath(path, paint)
+                if (life.snowy) { paint.color = mix(0xFFF7FAFF.toInt(), 0xFF7F8DB8.toInt(), night); path.rewind(); path.moveTo(254f, LAYER_H - 24); path.lineTo(290f, LAYER_H - 41); path.lineTo(340f, LAYER_H - 37); path.lineTo(450f, LAYER_H - 63); path.lineTo(450f, LAYER_H - 54); path.lineTo(340f, LAYER_H - 31); path.lineTo(290f, LAYER_H - 34); path.close(); c.drawPath(path, paint) }
                 val white = mix(0xFFF3EEE6.toInt(), 0xFF46506F.toInt(), night); val red = mix(0xFFC9493F.toInt(), 0xFF5A2536.toInt(), night)
                 for (i in 0..5) { paint.color = if (i % 2 == 0) white else red; val a = 11 - i * .8f; val b = a - .8f; val y = LAYER_H - 38 - i * 17; path.rewind(); path.moveTo(304 - a, y); path.lineTo(304 - b, y - 17); path.lineTo(304 + b, y - 17); path.lineTo(304 + a, y); path.close(); c.drawPath(path, paint) }
                 paint.color = mix(0xFF2D3448.toInt(), 0xFF10141F.toInt(), night); c.drawRect(295f, LAYER_H - 143, 313f, LAYER_H - 140, paint)
@@ -371,19 +438,21 @@ class SceneView(context: Context) : View(context) {
 
     override fun onDraw(c: Canvas) {
         refreshTime()
-        val t = (SystemClock.uptimeMillis() - start) / 1000f
+        val t = ((if (calm) frozen else SystemClock.uptimeMillis()) - start) / 1000f
         if (kind == "fotos") {
             c.drawColor(0xFF141826.toInt())
             val f = ((SystemClock.uptimeMillis() - fadeStart) / 700f).coerceIn(0f, 1f)
             if (f < 1) { oldPhoto?.let { drawPhoto(c, it, 1f) }; postInvalidateOnAnimation() } else oldPhoto = null
             photo?.let { drawPhoto(c, it, f) }
             c.drawColor(alpha(Color.BLACK, backdrop.dim))
+            if (!weather.calm) { c.save(); c.scale(u, u); painterOfSky.front(c, weather, wet(), t, .4f, vh, water, false); c.restore(); next() }
+            if (life.season.isNotEmpty()) { c.save(); c.scale(u, u); plain(c, t); c.restore(); next() }
             return
         }
         c.save()
         c.scale(u, u)
         if (kind == "verlauf" || kind == "weltall") {
-            if (kind == "verlauf") drawGradient(c, t) else drawSpace(c, t)
+            if (kind == "verlauf") { drawGradient(c, t); if (!weather.calm) painterOfSky.front(c, weather, wet(), t, .4f, vh, water, false); plain(c, t) } else { drawSpace(c, t); if (life.fireworks) alive.fireworks(c, t, vh, water, false) }
             c.restore()
             next()
             return
@@ -395,15 +464,21 @@ class SceneView(context: Context) : View(context) {
         }
         if (kind == "nordlicht") aurora(c, t)
         drawBody(c)
+        if (!weather.calm) painterOfSky.back(c, weather, wet(), t, night, vh, water)
         paint.color = alpha(mix(Color.WHITE, sky[2], .4f), .3f - .2f * night)
-        for (k in clouds) {
+        // Unter einer dichten Wolkendecke stören die weißen Schönwetterwolken.
+        if (weather.cloud < .6f) for (k in clouds) {
             val x = (k[0] + t * 5 * k[2]) % 560 - 90
             val y = k[1] * vh
             oval(c, x, y, 46 * k[2], 8f); oval(c, x + 24 * k[2], y - 7, 30 * k[2], 10f); oval(c, x - 22 * k[2], y - 3, 28 * k[2], 7f)
         }
+        if (life.alive) alive.sky(c, kind, t, night, vh, weather.storm || weather.rain > .6f || weather.fog > 0)
+        if (life.fireworks) alive.fireworks(c, t, vh, water, false)
+        if (hearing) AudioWave.read()
         for (l in 0..2) {
             val dx = parallax * floatArrayOf(-8f, -20f, -36f)[l]
             drawLayerBitmap(c, l, dx)
+            if (hearing && l > 0) dance(c, l, dx)
             if (kind == "stadt" && l == 1 && night > .3f && sin(t * 3) > -.3f) { paint.color = 0xFFFF5A5A.toInt(); c.drawCircle(268 + dx, water - 249, 2.5f, paint) }
         }
         if (kind == "meer") {
@@ -424,6 +499,7 @@ class SceneView(context: Context) : View(context) {
             paint.color = mix(0xFF1E2A46.toInt(), 0xFF060816.toInt(), night)
             c.drawRect(0f, water - 6, 390f, water, paint)
         }
+        if (kind == "stadt" && life.alive) alive.train(c, t, night, water)
         if (kind == "stadt") for (i in 0 until 9) {
             val right = i % 2 == 1
             val x = if (right) (i * 57 + t * 26) % 430 - 20 else 410 - (i * 61 + t * 21) % 430
@@ -432,16 +508,14 @@ class SceneView(context: Context) : View(context) {
             c.drawRect(x, y, x + 6, y + 1.8f, paint)
         }
         reflection?.let { r ->
-            val k = u / 2
-            var i = 0f
-            while (i < vh - water) {
+            // Ein Netz in einem Zug statt über hundert einzelner Streifen.
+            val tall = r.height / (u / 2) / 1.25f
+            for (j in 0..ROWS) {
+                val i = tall * j / ROWS
                 val o = sin(i * .33f + t * 2.2f) * (1 + i * .035f) - 9 - parallax * 20
-                val top = (i * 1.25f * k).toInt().coerceAtMost(r.height - 2)
-                src.set(0, top, r.width, min(r.height, top + max(2, (1.5f * 1.25f * k).toInt() + 1)))
-                dst.set(o, water + i, o + 450, water + i + 1.7f)
-                c.drawBitmap(r, src, dst, bmpPaint)
-                i += 1.5f
+                mesh[j * 4] = o; mesh[j * 4 + 1] = water + i; mesh[j * 4 + 2] = o + 450; mesh[j * 4 + 3] = water + i
             }
+            c.drawBitmapMesh(r, 1, ROWS, mesh, 0, null, 0, bmpPaint)
         }
         shaderPaint.shader = waterShader
         c.drawRect(0f, water, 390f, vh, shaderPaint)
@@ -451,13 +525,43 @@ class SceneView(context: Context) : View(context) {
             paint.color = alpha(bodyColor, .4f * (1 - i / 17f))
             c.drawRect(x - w / 2, water + 4 + i * 8, x + w / 2, water + 5.8f + i * 8, paint)
         }
+        if (life.fireworks) alive.fireworks(c, t, vh, water, true)
+        if (life.season.isNotEmpty()) alive.front(c, life.season, t, night, vh, water, true)
+        if (!weather.calm) {
+            // Bei grauem Himmel glänzt auch das Wasser weniger.
+            paint.color = alpha(mix(0xFF4A566B.toInt(), 0xFF080B14.toInt(), night), .3f * weather.cloud * wet()); c.drawRect(0f, water, 390f, vh, paint)
+            painterOfSky.front(c, weather, wet(), t, night, vh, water, true)
+        }
         c.restore()
         next()
     }
 
+    /** Foto und Verlauf haben keine Landschaft, da fliegt alles frei davor. */
+    private fun plain(c: Canvas, t: Float) { if (life.fireworks) alive.fireworks(c, t, vh, water, false) else alive.front(c, life.season, t, .3f, vh, water, false) }
+
+    private val glass = FloatArray(4800)
+    private val pulse = Array(3) { FloatArray(40) }
+    /** Jedes Haus ist ein Pegel: je lauter sein Teil des Tons, desto höher leuchten die Fenster. */
+    private fun dance(c: Canvas, l: Int, dx: Float) {
+        var n = 0
+        for ((i, o) in layers[l].withIndex()) {
+            val from = (i * 7 + l * 11) % (AudioWave.SIZE - 4); var loud = 0f
+            for (k in 0..3) loud = max(loud, abs(AudioWave.wave[from + k]))
+            val slot = i % 40; pulse[l][slot] += (loud - pulse[l][slot]) * if (loud > pulse[l][slot]) .45f else .1f
+            val edge = o.h - o.h * (.06f + .98f * sqrt(pulse[l][slot]))
+            for (w in o.windows) {
+                if (w[1] < edge || w[3] < .15f || n + 4 > glass.size) continue
+                val x = o.x + w[0] + 1.75f + dx; val y = water - o.h + w[1]
+                glass[n++] = x; glass[n++] = y; glass[n++] = x; glass[n++] = y + 5
+            }
+        }
+        paint.strokeCap = Paint.Cap.BUTT; paint.strokeWidth = 3.5f; paint.color = alpha(if (l == 1) 0xFFFF7AC8.toInt() else 0xFF7CE6FF.toInt(), .92f)
+        c.drawLines(glass, 0, n, paint)
+    }
+
     private fun next() {
         // Ruhige 30 Bilder pro Sekunde reichen für die Szene, Wischen zeichnet zusätzlich sofort.
-        if (running) postInvalidateDelayed(if (saving) 60_000L - System.currentTimeMillis() % 60_000 else 26L)
+        if (running && !calm) postInvalidateDelayed(if (saving) 60_000L - System.currentTimeMillis() % 60_000 else 26L)
     }
 
     private fun oval(c: Canvas, x: Float, y: Float, rx: Float, ry: Float) = c.drawOval(x - rx, y - ry, x + rx, y + ry, paint)
@@ -467,6 +571,7 @@ class SceneView(context: Context) : View(context) {
         private val main = android.os.Handler(android.os.Looper.getMainLooper())
         val KINDS = listOf("stadt" to "Stadt", "berge" to "Berge", "meer" to "Meer", "nordlicht" to "Nordlicht", "weltall" to "Weltall", "verlauf" to "Eigener Verlauf", "fotos" to "Eigene Fotos")
         const val LAYER_H = 270f
+        private const val ROWS = 80
         fun k(h: Float, a: Long, b: Long, c: Long) = h to intArrayOf(a.toInt(), b.toInt(), c.toInt())
         val KEYS = listOf(
             k(0f, 0xFF070A1C, 0xFF101735, 0xFF232A55), k(5f, 0xFF141A3C, 0xFF3A3A6B, 0xFF8A5A78),
