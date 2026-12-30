@@ -18,15 +18,16 @@ object Switcher {
 
     /** Gesucht wird erst die Kennung, dann die Beschriftung. Ohne beides gilt der erste Schalter der Seite. */
     private class Job(val page: String, val id: String? = null, val label: Regex? = null, val old: String? = null)
+    /** Hier zählt die Sprache des Handys, nicht die der App. Android schreibt Wi-Fi oft mit geschütztem Bindestrich (u2011). */
     private fun words(s: String) = Regex("^(" + s + ")$", RegexOption.IGNORE_CASE)
     private val jobs = mapOf(
-        "wlan" to Job(Settings.Panel.ACTION_INTERNET_CONNECTIVITY, "wifi_toggle", words("wlan|wi-?fi")),
+        "wlan" to Job(Settings.Panel.ACTION_INTERNET_CONNECTIVITY, "wifi_toggle", words("wlan|wi[-\u2011]?fi")),
         "daten" to Job(Settings.Panel.ACTION_INTERNET_CONNECTIVITY, "mobile_toggle", words("mobile daten|mobile data")),
         "bluetooth" to Job("android.settings.BLUETOOTH_DASHBOARD_SETTINGS", old = Settings.ACTION_BLUETOOTH_SETTINGS),
         "standort" to Job(Settings.ACTION_LOCATION_SOURCE_SETTINGS),
         "sparen" to Job(Settings.ACTION_BATTERY_SAVER_SETTINGS),
         // Den Flugmodus verbirgt Android vor Bedienungshilfen, er öffnet weiter die Seite von Android.
-        "hotspot" to Job("android.settings.TETHER_SETTINGS", null, words("(wlan|wi-?fi)[- ]hotspot|hotspot")),
+        "hotspot" to Job("android.settings.TETHER_SETTINGS", null, words("(wlan|wi[-\u2011]?fi)[-\u2011 ]hotspot|hotspot")),
     )
     fun can(key: String) = key in jobs && VolumeKeys.live != null
 

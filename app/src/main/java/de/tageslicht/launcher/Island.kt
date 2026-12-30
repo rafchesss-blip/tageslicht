@@ -24,6 +24,8 @@ import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -42,6 +44,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.text.font.FontWeight
@@ -67,10 +70,11 @@ private class Owner : LifecycleOwner, SavedStateRegistryOwner {
     override val lifecycle: Lifecycle get() = reg
     override val savedStateRegistry get() = saved.savedStateRegistry
     fun awake(on: Boolean) { reg.currentState = if (on) Lifecycle.State.RESUMED else Lifecycle.State.CREATED }
+    val ended get() = reg.currentState == Lifecycle.State.DESTROYED
     fun end() { reg.currentState = Lifecycle.State.DESTROYED }
 }
 
-enum class Isle(val situation: String) { WEG("ruhe"), PUNKT("ruhe"), RUHE("ruhe"), FREI("ruhe"), MUSIK("musik"), ANRUF("anruf"), HINWEIS_KLEIN("hinweis"), TIMER("timer"), GERAET("geraet"), HINWEIS("hinweis"), MUSIK_GROSS("musik"), ANRUF_GROSS("anruf"), ZULETZT("musik"), TIMER_GROSS("timer");
+enum class Isle(val situation: String) { WEG("ruhe"), PUNKT("ruhe"), RUHE("ruhe"), FREI("ruhe"), MUSIK("musik"), ANRUF("anruf"), HINWEIS_KLEIN("hinweis"), TIMER("timer"), GERAET("geraet"), HINWEIS("hinweis"), MUSIK_GROSS("musik"), ANRUF_GROSS("anruf"), ZULETZT("musik"), TIMER_GROSS("timer"), MUSIK_LEER("musik"), TIMER_NEU("timer"), HEUTE("ruhe"), SCHNELL("ruhe");
     val big get() = this >= HINWEIS
 }
 
@@ -91,6 +95,13 @@ class Island(private val s: VolumeKeys) {
     /** Aufgeklappte Mitteilung. Bleibt stehen, auch wenn inzwischen eine neue kommt. */
     var reading by mutableStateOf<Note?>(null)
     fun fold() { open = false; reading = null }
+    /** Seite der offenen Insel, null heißt: was gerade läuft. */
+    var page by mutableStateOf<String?>(null)
+    /** Richtung des letzten Blätterns und wie oft geblättert oder getippt wurde. */
+    var turn by mutableIntStateOf(1); private set
+    var used by mutableIntStateOf(0)
+    fun pages() = listOfNotNull("anruf".takeIf { model.call != null }, "musik", "timer", "heute", "schnell")
+    fun flip(from: String, dir: Int) { val p = pages(); page = p[(p.indexOf(from).coerceAtLeast(0) + dir).mod(p.size)]; turn = dir; used++; open = true; model.buzz() }
     fun openNote(n: Note) { reading = null; model.showPop(null); n.intent?.go(s); if (n.autoCancel) NoteService.dismiss(n.key) }
     /** Ladekabel oder Kopfhörer, gerade eben angesteckt. */
     class Plugged(val name: String, val level: Int?)
@@ -104,7 +115,7 @@ class Island(private val s: VolumeKeys) {
             // A2DP, Klinke mit und ohne Mikrofon, USB, Hörgerät und Bluetooth LE.
             val d = list.firstOrNull { it.isSink && it.type in setOf(8, 3, 4, 22, 23, 26) } ?: return
             val own = d.productName?.toString().orEmpty()
-            plugged = Plugged(if (d.type == 3 || d.type == 4 || own.isBlank() || own == Build.MODEL) "Kopfhörer" else own, null)
+            plugged = Plugged(if (d.type == 3 || d.type == 4 || own.isBlank() || own == Build.MODEL) tr("Kopfhörer", "Headphones") else own, null)
         }
     }
     var allowed by mutableStateOf(false); private set
@@ -133,7 +144,7 @@ class Island(private val s: VolumeKeys) {
     /** Der WindowManager des Dienstes legt jedes Fenster über die Statusleiste, der Fühler muss darunter. */
     private val under = s.applicationContext.getSystemService(WindowManager::class.java)
     private var probing = false
-    private val touch = View(s).apply { contentDescription = "Insel" }
+    private val touch = object : View(s) { override fun getContentDescription() = tr("Insel", "Island") }
     private val strip = View(s).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
     private val frameLp = params(MATCH_PARENT, 10, FLAG_NOT_TOUCHABLE)
     private val touchLp = params(1, 1, 0)
@@ -149,7 +160,7 @@ class Island(private val s: VolumeKeys) {
     private val events = object : BroadcastReceiver() {
         @Suppress("DEPRECATION")
         override fun onReceive(c: Context, i: Intent) {
-            if (i.action == Intent.ACTION_POWER_CONNECTED) { plugged = Plugged("Lädt", model.level); return }
+            if (i.action == Intent.ACTION_POWER_CONNECTED) { plugged = Plugged(tr("Lädt", "Charging"), model.level); return }
             // Home oder App-Übersicht gedrückt: die Zentrale geht mit zu.
             if (i.action == Intent.ACTION_CLOSE_SYSTEM_DIALOGS) { if (i.getStringExtra("reason") in setOf("homekey", "recentapps")) host?.closing = true; return }
             screen = i.action != Intent.ACTION_SCREEN_OFF; if (!screen) { closePanel(); fold(); model.showPop(null) }; host?.let { it.checks++ }; check(); for (t in longArrayOf(400, 1500, 4000)) frame.postDelayed({ check() }, t) }
@@ -243,6 +254,8 @@ class Island(private val s: VolumeKeys) {
 
     /** Gesperrt zeigt die Insel nichts, dort gibt es den Sperrbildschirm. Nur der Griff für die Zentrale bleibt. */
     fun check() {
+        // Verzögerte Prüfungen kommen auch noch an, wenn die Bedienungshilfe schon aus ist.
+        if (owner.ended) return
         watchBars()
         if (probing && Build.VERSION.SDK_INT >= 30) probe.rootWindowInsets?.let { bars = it.isVisible(WindowInsets.Type.statusBars()) }
         val portrait = s.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
@@ -279,7 +292,9 @@ class Island(private val s: VolumeKeys) {
     var away by mutableStateOf<String?>(null)
     fun running() = model.call?.key ?: model.media.track?.let { "musik" } ?: model.timers.now?.let { "timer" }
     fun hide() { if (reading != null || model.pop != null) { reading = null; model.showPop(null) } else away = running(); open = false }
-    private fun tapped() { if (away != null && away == running() && model.pop == null) { away = null; model.buzz(); return }; val n = model.pop; if (n != null) { model.showPop(null); reading = n } else if (model.call != null || model.media.track != null || model.timers.now != null || lastHeard() != null) open = true else panel() }
+    private fun tapped() { if (away != null && away == running() && model.pop == null) { away = null; model.buzz(); return }; val n = model.pop; if (n != null) { model.showPop(null); reading = n } else { page = null; model.refreshInfo(); open = true } }
+    fun shoot() { frame.postDelayed({ s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT) }, 700) }
+    fun lock() { s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) }
     fun openApp() { open = false; (model.call?.open ?: model.media.openApp())?.go(s) }
 
     private var sheet: FrameLayout? = null
@@ -336,21 +351,21 @@ class Island(private val s: VolumeKeys) {
 private fun IslandUi(h: Island) {
     val m = h.model; val d = m.design
     val sample = m.islePreview
-    val call = if (sample != null) remember { Call("probe", "", "Anna", "Telefon", false, System.currentTimeMillis() - 83_000, null, android.app.PendingIntent.getActivity(h.context, 0, Intent(), android.app.PendingIntent.FLAG_IMMUTABLE), emptyList(), null) } else m.call
-    val track = if (sample != null) remember { Track("Lichter der Stadt", "Beispiel", null, true, 200_000, 70_000, android.os.SystemClock.elapsedRealtime(), 1f) } else m.media.track
+    val call = if (sample != null) remember { Call("probe", "", "Anna", tr("Telefon", "Phone"), false, System.currentTimeMillis() - 83_000, null, android.app.PendingIntent.getActivity(h.context, 0, Intent(), android.app.PendingIntent.FLAG_IMMUTABLE), emptyList(), null) } else m.call
+    val track = if (sample != null) remember { Track(tr("Lichter der Stadt", "City Lights"), tr("Beispiel", "Example"), null, true, 200_000, 70_000, android.os.SystemClock.elapsedRealtime(), 1f) } else m.media.track
     val reading = h.reading
     val ringing = m.timers.ringing
     val timer = if (sample != null) remember { Countdown(System.currentTimeMillis() + 272_000, 300_000) } else m.timers.now
-    val plugged = if (sample != null) remember { Island.Plugged("Lädt", 82) } else h.plugged
+    val plugged = if (sample != null) remember { Island.Plugged(tr("Lädt", "Charging"), 82) } else h.plugged
     LaunchedEffect(h.plugged) { if (h.plugged != null) { delay(4000); h.plugged = null } }
     LaunchedEffect(ringing) { if (ringing) h.reading = null else if (m.timers.now == null) h.open = false }
-    val pop = if (sample != null) remember { Note("probe", m.apps.firstOrNull()?.component?.packageName ?: "", "Beispiel", "Anna", "Kommst du heute ins Kino?", false, null, false, "Kommst du heute ins Kino? Der Film fängt um acht an, ich habe schon zwei Karten.") } else reading ?: m.pop
+    val pop = if (sample != null) remember { Note("probe", m.apps.firstOrNull()?.component?.packageName ?: "", tr("Beispiel", "Example"), "Anna", tr("Kommst du heute ins Kino?", "Coming to the cinema today?"), false, null, false, tr("Kommst du heute ins Kino? Der Film fängt um acht an, ich habe schon zwei Karten.", "Coming to the cinema today? The film starts at eight, I already have two tickets.")) } else reading ?: m.pop
     var peek by remember { mutableStateOf(false) }
     LaunchedEffect(track?.title, track?.playing) { if (track?.playing == true && d.isle("musik") == "gross") { peek = true; try { delay(4500) } finally { peek = false } } }
     var hushed by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(d.panel, d.panelAll) { h.check() }
     LaunchedEffect(m.pop) { if (m.pop != null) { delay(d.isleStay * 1000L); m.showPop(null) } }
-    LaunchedEffect(h.open, track?.playing, track?.title) { if (h.open && call == null) { delay(12_000); h.open = false } }
+    LaunchedEffect(h.open, h.used, track?.playing, track?.title) { if (h.open && call == null) { delay(12_000); h.open = false } }
     LaunchedEffect(reading) { if (reading != null) { delay(15_000); h.reading = null } }
     LaunchedEffect(call?.key, call?.incoming) { if (call == null) { hushed = null; h.open = false } }
     // Nach einer Pause bleibt die Musik noch kurz stehen, falls es gleich weitergeht.
@@ -362,7 +377,9 @@ private fun IslandUi(h: Island) {
         if (!warm && h.away == "musik") h.away = null
     }
     LaunchedEffect(call?.key, track == null, timer == null) { if (h.away != h.running()) h.away = null }
-    val last = if (h.open && track == null && timer == null) h.lastHeard() else null
+    val last = if (h.open && track == null) h.lastHeard() else null
+    LaunchedEffect(h.open) { if (!h.open) h.page = null }
+    val page = h.page?.takeIf { it in h.pages() } ?: when { call != null -> "anruf"; timer != null && (track == null || !warm) -> "timer"; track != null || last != null -> "musik"; else -> "heute" }
     val mode = when {
         !d.island || !h.allowed -> Isle.WEG
         sample != null -> sample
@@ -372,15 +389,21 @@ private fun IslandUi(h: Island) {
         ringing -> Isle.TIMER_GROSS
         plugged != null && d.isle("geraet") != "aus" -> Isle.GERAET
         h.away != null && h.away == h.running() -> Isle.FREI
-        h.open && call != null -> Isle.ANRUF_GROSS
-        h.open && timer != null && (track == null || !warm) -> Isle.TIMER_GROSS
-        h.open && track != null -> Isle.MUSIK_GROSS
+        h.open -> when (page) {
+            "anruf" -> Isle.ANRUF_GROSS
+            "musik" -> if (track != null) Isle.MUSIK_GROSS else if (last != null) Isle.ZULETZT else Isle.MUSIK_LEER
+            "timer" -> if (timer != null) Isle.TIMER_GROSS else Isle.TIMER_NEU
+            "heute" -> Isle.HEUTE
+            else -> Isle.SCHNELL
+        }
         call != null && d.isle("anruf") != "aus" -> Isle.ANRUF
-        last != null -> Isle.ZULETZT
         track != null && (warm || sample != null) && d.isle("musik") != "aus" -> if (peek) Isle.MUSIK_GROSS else Isle.MUSIK
         timer != null && d.isle("timer") != "aus" -> Isle.TIMER
         else -> when (d.isle("ruhe")) { "aus" -> Isle.FREI; "punkt" -> Isle.PUNKT; else -> Isle.RUHE }
     }
+    // Blättern geht nicht bei Mitteilungen, klingelnden Anrufen und klingelndem Timer. Ein kurz großes Lied zählt als Musik.
+    val paged = sample == null && !ringing && call?.incoming != true && mode.big && mode != Isle.HINWEIS
+    val at by rememberUpdatedState(if (h.open) page else "musik")
     val sit = mode.situation
     val low = (h.holeH + 8).coerceIn(30f, 42f) * d.isleSize("H", sit)
     val top = (h.holeY - low / 2 + d.isleY).coerceAtLeast(0f)
@@ -392,24 +415,31 @@ private fun IslandUi(h: Island) {
     val px = androidx.compose.ui.platform.LocalDensity.current
     // So hoch, wie der ganze Text braucht.
     val lines = if (mode == Isle.HINWEIS && pop != null) remember(pop, w) { with(px) { measure.measure(pop.full.ifBlank { pop.app }, NoteText, maxLines = 9, overflow = TextOverflow.Ellipsis, constraints = androidx.compose.ui.unit.Constraints(maxWidth = (w - 88).coerceAtLeast(40f).dp.roundToPx())).size.height.toDp().value } } else 0f
-    val tall = when (mode) { Isle.WEG, Isle.FREI -> 0f; Isle.HINWEIS -> head + maxOf(48f, 40 + lines) + 14 + if (pop?.actions.isNullOrEmpty()) 0 else 46; Isle.MUSIK_GROSS -> head + if ((track?.duration ?: 0) > 0) 212 else 160; Isle.ANRUF_GROSS -> head + if (call?.more.isNullOrEmpty()) 78 else 122; Isle.ZULETZT, Isle.TIMER_GROSS -> head + 88; else -> low }
+    val tall = when (mode) { Isle.WEG, Isle.FREI -> 0f; Isle.HINWEIS -> head + maxOf(48f, 40 + lines) + 14 + if (pop?.actions.isNullOrEmpty()) 0 else 46; Isle.MUSIK_GROSS -> head + if ((track?.duration ?: 0) > 0) 212 else 160; Isle.ANRUF_GROSS -> head + if (call?.more.isNullOrEmpty()) 78 else 122; Isle.ZULETZT, Isle.TIMER_GROSS, Isle.MUSIK_LEER -> head + 88; Isle.TIMER_NEU, Isle.HEUTE, Isle.SCHNELL -> head + 104; else -> low } + if (paged) 14 else 0
     val x = (h.holeX + d.isleX - w / 2).coerceIn(4f, maxOf(4f, h.width - w - 4))
     val soft = spring<Dp>(.74f, 380f)
     val aw by animateDpAsState(w.dp, soft, label = ""); val ah by animateDpAsState(tall.dp, soft, label = ""); val ax by animateDpAsState((if (w == 0f) h.holeX else x).dp, soft, label = "")
+    val shown = remember { floatArrayOf(0f) }
     LaunchedEffect(mode, x, top, w, tall, sample != null, h.back) {
         // Größer sofort, kleiner erst nach der Bewegung, sonst würde die Insel abgeschnitten.
-        if (!mode.big) delay(420)
+        if (!mode.big || tall < shown[0]) delay(420)
+        shown[0] = tall
         // Unsichtbar heißt nicht weg: ein Tipp auf die Kamera holt die Musik zurück.
         if (mode == Isle.FREI) h.place(mode, h.holeX - 36, 0f, 72f, maxOf(h.holeY + h.holeH / 2 + 8, 32f)) else h.place(mode, x, top, w, tall)
     }
     if (aw < 6.dp) return
     val shape = RoundedCornerShape(minOf(ah / 2, 34.dp))
+    // Der Inhalt folgt dem Finger ein Stück.
+    var pull by remember { mutableFloatStateOf(0f) }
     // Die äußere Box fängt die feste Fenstergröße ab, sonst würde die Insel darauf gestreckt.
     // Neben der großen Insel: Antippen klappt sie zu, Herunterziehen öffnet trotzdem die Zentrale.
     Box(Modifier.fillMaxSize().pointerInput(mode) { if (mode.big) { var t = 0f; detectVerticalDragGestures(onDragStart = { t = 0f }) { c, y -> t += y; c.consume(); if (t > 24.dp.toPx() && d.panelAll) { t = Float.NEGATIVE_INFINITY; h.fold(); h.panel() } } } }.pointerInput(mode) { if (mode.big) detectTapGestures { h.fold(); m.showPop(null) } }) { Box(Modifier.offset(ax, top.dp).size(aw, ah.coerceAtLeast(1.dp)).clip(shape).background(Color.Black).then(if (d.islandLook && mode.big) Modifier.card(34.dp, solid = true) else Modifier.border(1.dp, if (mode.big) Color(d.tint).copy(.35f) else Color.White.copy(.07f), shape))
-        .pointerInput(mode) { if (mode.big) { var t = 0f; detectHorizontalDragGestures(onDragStart = { t = 0f }, onDragEnd = { if (kotlin.math.abs(t) > 40.dp.toPx()) { m.buzz(); h.hide() } }) { c, x -> t += x; c.consume() } } }
+        .pointerInput(mode, paged) { if (mode.big) detectHorizontalDragGestures(onDragStart = { pull = 0f }, onDragCancel = { pull = 0f }, onDragEnd = {
+            val t = pull; pull = 0f
+            if (kotlin.math.abs(t) > 40.dp.toPx()) { if (paged) h.flip(at, if (t < 0) 1 else -1) else { m.buzz(); h.hide() } }
+        }) { c, x -> pull += x; c.consume() } }
         .pointerInput(mode) { if (mode.big) { var t = 0f; detectVerticalDragGestures(onDragStart = { t = 0f }, onDragEnd = { if (t < -16.dp.toPx()) { h.fold(); m.showPop(null); hushed = m.call?.key } }) { c, y -> t += y; c.consume() } } }) {
-        AnimatedContent(mode, Modifier.fillMaxSize(), transitionSpec = { (fadeIn(tween(200, 90)) + scaleIn(tween(240, 60), .92f)) togetherWith fadeOut(tween(90)) }, label = "") { now ->
+        AnimatedContent(mode, Modifier.fillMaxSize().padding(bottom = if (paged) 14.dp else 0.dp).graphicsLayer { translationX = if (paged) pull * .5f else 0f }, transitionSpec = { if (paged && initialState.big && targetState.big) (slideInHorizontally(tween(260)) { it * h.turn } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(260)) { -it * h.turn } + fadeOut(tween(160))) else (fadeIn(tween(200, 90)) + scaleIn(tween(240, 60), .92f)) togetherWith fadeOut(tween(90)) }, label = "") { now ->
             when (now) {
                 Isle.MUSIK -> if (track != null) Row(Modifier.fillMaxSize().padding(horizontal = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     val s = (low - 10).dp
@@ -428,14 +458,14 @@ private fun IslandUi(h: Island) {
                 }
                 Isle.TIMER_GROSS -> if (timer != null) Row(Modifier.fillMaxSize().padding(start = 22.dp, end = 14.dp, top = head.dp, bottom = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(if (ringing) "Timer" else "Noch", fontSize = 12.sp, lineHeight = 15.sp, color = Color(d.tint))
-                        Text(if (ringing) "Fertig!" else remaining(timer), fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Light, maxLines = 1, softWrap = false)
+                        Text(if (ringing) "Timer" else tr("Noch", "Left"), fontSize = 12.sp, lineHeight = 15.sp, color = Color(d.tint))
+                        Text(if (ringing) tr("Fertig!", "Done!") else remaining(timer), fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Light, maxLines = 1, softWrap = false)
                     }
-                    Box(Modifier.height(44.dp).clip(CircleShape).background(Color.White.copy(.14f)).clickable { m.timers.add(60_000) }.padding(horizontal = 16.dp), Alignment.Center) { Text("+1 min", fontSize = 14.sp, maxLines = 1) }
-                    Box(Modifier.height(44.dp).clip(CircleShape).background(Red).clickable { m.timers.stop(); h.open = false }.padding(horizontal = 18.dp), Alignment.Center) { Text("Stopp", fontSize = 14.sp, maxLines = 1) }
+                    Box(Modifier.height(44.dp).clip(CircleShape).background(Color.White.copy(.14f)).clickable { h.used++; m.timers.add(60_000) }.padding(horizontal = 16.dp), Alignment.Center) { Text("+1 min", fontSize = 14.sp, maxLines = 1) }
+                    Box(Modifier.height(44.dp).clip(CircleShape).background(Red).clickable { m.timers.stop(); h.open = false }.padding(horizontal = 18.dp), Alignment.Center) { Text(tr("Stopp", "Stop"), fontSize = 14.sp, maxLines = 1) }
                 }
                 Isle.ANRUF -> if (call != null) Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Image(Glyphs.phone, null, Modifier.size(16.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Green)); if (call.incoming) Text("Anruf", color = Green, fontSize = 14.sp) else Clock(call)
+                    Image(Glyphs.phone, null, Modifier.size(16.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Green)); if (call.incoming) Text(tr("Anruf", "Call"), color = Green, fontSize = 14.sp) else Clock(call)
                 }
                 Isle.HINWEIS_KLEIN -> if (pop != null) Row(Modifier.fillMaxSize().padding(start = 5.dp, end = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     val app = m.appOf(pop.pkg)
@@ -461,11 +491,11 @@ private fun IslandUi(h: Island) {
                         if (last.art != null) Image(last.art, null, Modifier.size(38.dp).clip(CircleShape)) else Image(Glyphs.note, null, Modifier.size(24.dp))
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                        Text("Zuletzt gehört", fontSize = 12.sp, lineHeight = 15.sp, color = Color(d.tint))
+                        Text(tr("Zuletzt gehört", "Last played"), fontSize = 12.sp, lineHeight = 15.sp, color = Color(d.tint))
                         Text(last.title, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(last.artist, fontSize = 14.sp, lineHeight = 18.sp, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    GlyphButton(Glyphs.play, "Weiterhören", 32.dp) { m.media.resume() }
+                    GlyphButton(Glyphs.play, tr("Weiterhören", "Resume"), 32.dp) { m.media.resume() }
                 }
                 Isle.ANRUF_GROSS -> if (call != null) Column(Modifier.fillMaxSize().padding(start = 18.dp, end = 14.dp, top = head.dp)) {
                     Row(Modifier.height(60.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -473,15 +503,70 @@ private fun IslandUi(h: Island) {
                             Text(call.name, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (call.incoming) Text(call.app, fontSize = 13.sp, color = Soft, maxLines = 1) else Clock(call)
                         }
-                        call.end?.let { e -> CallButton(Red, if (call.incoming) "Ablehnen" else "Auflegen", 135f) { e.go(h.context); h.open = false } }
-                        call.answer?.let { e -> Spacer(Modifier.width(12.dp)); CallButton(Green, "Annehmen", 0f) { e.go(h.context) } }
+                        call.end?.let { e -> CallButton(Red, if (call.incoming) tr("Ablehnen", "Decline") else tr("Auflegen", "Hang up"), 135f) { e.go(h.context); h.open = false } }
+                        call.answer?.let { e -> Spacer(Modifier.width(12.dp)); CallButton(Green, tr("Annehmen", "Answer"), 0f) { e.go(h.context) } }
                     }
                     if (call.more.isNotEmpty()) Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp)) { for ((t, i) in call.more) Box(Modifier.weight(1f).height(36.dp).clip(CircleShape).background(Color.White.copy(.14f)).clickable { i.go(h.context) }, Alignment.Center) { Text(t, fontSize = 14.sp, maxLines = 1) } }
                 }
+                Isle.MUSIK_LEER -> Row(Modifier.fillMaxSize().padding(start = 22.dp, end = 18.dp, top = head.dp, bottom = 12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                    Image(Glyphs.note, null, Modifier.size(28.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color(d.tint)))
+                    Column { Text(tr("Gerade läuft nichts", "Nothing is playing"), fontSize = 16.sp); Text(tr("Starte Musik, dann steuerst du sie hier", "Start some music to control it here"), fontSize = 13.sp, color = Soft) }
+                }
+                Isle.TIMER_NEU -> Column(Modifier.fillMaxSize().padding(start = 18.dp, end = 18.dp, top = head.dp), Arrangement.spacedBy(8.dp)) {
+                    Text(tr("Timer starten, Minuten", "Start timer, minutes"), fontSize = 13.sp, color = Color(d.tint))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { for (n in listOf(1, 3, 5, 10, 15, 30)) Box(Modifier.weight(1f).height(48.dp).clip(CircleShape).background(Color.White.copy(.14f)).clickable { m.buzz(); h.used++; h.page = "timer"; m.timers.start(n * 60_000L) }, Alignment.Center) { Text("$n", fontSize = 16.sp, maxLines = 1) } }
+                }
+                Isle.HEUTE -> Today(m, head)
+                Isle.SCHNELL -> Quick(h, head)
                 else -> Spacer(Modifier.fillMaxSize())
             }
         }
+        if (paged) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp), Arrangement.spacedBy(6.dp)) { for (p in h.pages()) Box(Modifier.size(5.dp).background(Color.White.copy(if (p == at) 1f else .35f), CircleShape)) }
     } }
+}
+
+/** Datum, Wetter, nächster Termin und Akku. */
+@Composable
+private fun Today(m: Model, head: Float) {
+    val c = androidx.compose.ui.platform.LocalContext.current
+    val tint = Color(LocalDesign.current.tint)
+    val now = System.currentTimeMillis()
+    Row(Modifier.fillMaxSize().padding(start = 22.dp, end = 20.dp, top = head.dp), Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(java.text.SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(Sprache.ort, "EEEdMMM"), Sprache.ort).format(java.util.Date(now)), fontSize = 13.sp, color = tint, maxLines = 1)
+            Text(m.temperature?.let { "$it°" } ?: "–", fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Light)
+            Text(if (m.place == null) tr("Kein Ort eingetragen", "No location set") else m.weatherText, fontSize = 13.sp, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Column(Modifier.weight(1f)) {
+            val e = m.event
+            Text(tr("Nächster Termin", "Next event"), fontSize = 13.sp, color = tint, maxLines = 1)
+            Text(if (!m.calendarAllowed) tr("Kalender nicht erlaubt", "Calendar not allowed") else if (e == null) tr("Diese Woche frei", "Nothing this week") else eventTime(c, e, now) + " " + e.title, Modifier.padding(top = 4.dp).height(38.dp), fontSize = 14.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(tr("Akku ", "Battery ") + m.level + " %", fontSize = 13.sp, color = Soft, maxLines = 1)
+        }
+    }
+}
+
+/** Kleine Helfer, die man oft braucht. */
+@Composable
+private fun Quick(h: Island, head: Float) {
+    val cameras = remember { h.context.getSystemService(android.hardware.camera2.CameraManager::class.java) }
+    var torch by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        val watch = object : android.hardware.camera2.CameraManager.TorchCallback() { override fun onTorchModeChanged(id: String, on: Boolean) { torch = on } }
+        runCatching { cameras.registerTorchCallback(watch, android.os.Handler(android.os.Looper.getMainLooper())) }
+        onDispose { runCatching { cameras.unregisterTorchCallback(watch) } }
+    }
+    Row(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = head.dp)) {
+        @Composable fun Knob(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean = false, act: () -> Unit) = Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            GlyphButton(icon, label, 28.dp, Modifier.clip(CircleShape).background(if (on) Color(LocalDesign.current.tint) else Color.White.copy(.14f))) { h.model.buzz(); h.used++; act() }
+            Text(label, Modifier.padding(top = 5.dp), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Knob(Glyphs.torch, tr("Licht", "Light"), torch) { runCatching { cameras.cameraIdList.firstOrNull { cameras.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }?.let { cameras.setTorchMode(it, !torch) } } }
+        // Erst zuklappen, sonst ist die Insel mit auf dem Bild.
+        Knob(Glyphs.shot, "Screenshot") { h.fold(); h.shoot() }
+        Knob(Glyphs.lock, tr("Sperren", "Lock")) { h.fold(); h.lock() }
+        Knob(Glyphs.gear, tr("Zentrale", "Panel")) { h.panel() }
+    }
 }
 
 private val NoteText = androidx.compose.ui.text.TextStyle(color = Color.White.copy(.85f), fontSize = 14.sp, lineHeight = 19.sp)

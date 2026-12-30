@@ -77,7 +77,7 @@ fun AppList(a: MainActivity, apps: List<App>, searching: Boolean, onOpen: (App) 
             val large = remember(letters) { letters.map { measure.measure(it, TextStyle(fontSize = 40.sp, fontWeight = FontWeight.Light)) } }
             val slot = minOf(maxHeight * .86f / letters.size, 25.dp)
             val current by remember(starts) { derivedStateOf { starts.indexOfLast { it <= list.firstVisibleItemIndex } } }
-            Canvas(Modifier.align(Alignment.CenterEnd).padding(bottom = 24.dp).width(40.dp).height(slot * letters.size).systemGestureExclusion().semantics { contentDescription = "Buchstaben" }.pointerInput(letters) {
+            Canvas(Modifier.align(Alignment.CenterEnd).padding(bottom = 24.dp).width(40.dp).height(slot * letters.size).systemGestureExclusion().semantics { contentDescription = tr("Buchstaben", "Letters") }.pointerInput(letters) {
                 awaitEachGesture {
                     val down = awaitFirstDown(); down.consume()
                     fun go(y: Float) {

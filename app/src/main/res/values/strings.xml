@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">Tageslicht</string>
-    <string name="volume_keys">Zeigt überall die Lautstärkeleiste, die Insel an der Frontkamera und die Zentrale von Tageslicht. Tippst du dort auf WLAN, mobile Daten oder Bluetooth, sucht Tageslicht den passenden Schalter auf der Einstellungsseite von Android und legt ihn für dich um. Nur in diesem Moment wird der Bildschirm gelesen, und nur Einstellungen und Systemoberfläche. Außerdem erfährt Tageslicht, welche App gerade vorn ist, damit die Insel zum Beispiel beim Videoschauen wegbleibt. Nichts davon wird gespeichert oder verschickt.</string>
+    <string name="volume_keys">Shows the volume bar, the island at the front camera and the control panel of Tageslicht everywhere. If you tap Wi-Fi, mobile data or Bluetooth there, Tageslicht looks for the matching switch on Android\'s settings page and toggles it for you. The screen is read only at that moment, and only settings and system UI. Tageslicht also learns which app is in front, so the island stays away when you watch a video, for example. None of this is stored or sent.</string>
+    <string name="keys_label">Tageslicht island and volume</string>
 </resources>

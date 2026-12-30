@@ -8,17 +8,20 @@ Ein Android-Launcher mit einer lebendigen Stadt als Hintergrund. Sonne und Mond 
 
 ## Was er kann
 
-- **Insel an der Frontkamera** für Nachrichten, Anrufe und Musik, mit Plattenspieler
+- **Insel an der Frontkamera** für Nachrichten, Anrufe und Musik, mit Plattenspieler. Offen blätterst du zur Seite zwischen Musik, Timer, Heute und Schnellzugriff
 - **Eigene Zentrale** statt der klassischen Leiste, mit Schaltern zum Selbstaussuchen
 - **App-Looks** wie Fluffig, Knete, Lava, Galaxie, Hologramm, Gestrickt oder Glas
 - **Lautstärkeleiste** mit vier Formen und vielen Skins, die Welle bewegt sich zur Musik
 - **App-Liste** mit Buchstabenwelle und kleiner Vibration
 - **Widget-Seite**, auf der sich alles frei verschieben und in der Größe ziehen lässt
 - **Eigener Sperrbildschirm**, auf dem die Zentrale auch funktioniert, und **versteckte Apps**
+- **Deutsch und Englisch** (ab 3.11), umschaltbar unter „Allgemein“
 
 ## Installieren
 
 Unter [Releases](../../releases) die APK laden und öffnen. Nötig ist Android 10 oder neuer.
+
+Beim ersten Öffnen zeigt Tageslicht alle Berechtigungen mit ihrem Stand. Erst am Ende legst du es als Launcher fest. Später geht das unter „Allgemein“ → „Einrichtung öffnen“.
 
 Danach eine freie Stelle auf dem Homescreen gedrückt halten, um alles zu gestalten.
 
@@ -47,7 +50,7 @@ Ins Internet geht die App nur für zwei Dinge: Trägst du einen Ort ein, wird er
 ## Selbst bauen
 
 ```
-./gradlew :app:assembleRelease
+./bauen.sh
 ```
 
 `aufspielen.py` installiert eine `Tageslicht.apk` aus dem Projektordner per WLAN auf ein gekoppeltes Handy.

@@ -57,7 +57,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Date
-import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -117,12 +116,12 @@ class PanelHost(val c: Context, val floating: Boolean, val quit: () -> Unit) {
         val s = VolumeKeys.live
         if (!floating || s == null || !Switcher.can(key)) { page(key); return }
         if (busy != null) return
-        if (key == "bluetooth" && !AskActivity.allowed(c)) { model.toast("Einmal erlauben, dann schaltet der Button direkt"); AskActivity.show(c); closing = true; return }
+        if (key == "bluetooth" && !AskActivity.allowed(c)) { model.toast(tr("Einmal erlauben, dann schaltet der Button direkt", "Allow once, then the button switches directly")); AskActivity.show(c); closing = true; return }
         val want = !isOn(key)
         busy = key
         work.launch {
             val ok = try { delay(60); Switcher.flip(s, key, want) } finally { busy = null; checks++ }
-            if (!ok && isOn(key) != want) { model.toast("Das hat nicht geklappt, hier ist die Seite von Android"); page(key) }
+            if (!ok && isOn(key) != want) { model.toast(tr("Das hat nicht geklappt, hier ist die Seite von Android", "That did not work, here is Android's page")); page(key) }
             else for (i in 0..4) { delay(500); checks++ }
         }
     }
@@ -162,7 +161,7 @@ class PanelHost(val c: Context, val floating: Boolean, val quit: () -> Unit) {
     /** Öffnet eine Seite von Android und macht dafür Platz. */
     fun go(action: String, pkg: Boolean = false) {
         gate {
-            runCatching { app.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply { if (pkg) data = Uri.fromParts("package", app.packageName, null) }) }.onFailure { model.toast("Das geht auf diesem Gerät nicht") }
+            runCatching { app.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply { if (pkg) data = Uri.fromParts("package", app.packageName, null) }) }.onFailure { model.toast(tr("Das geht auf diesem Gerät nicht", "Not possible on this device")) }
             if (floating) closing = true
         }
     }
@@ -173,11 +172,11 @@ class PanelHost(val c: Context, val floating: Boolean, val quit: () -> Unit) {
     val dnd get() = c.getSystemService(NotificationManager::class.java).currentInterruptionFilter.let { it != NotificationManager.INTERRUPTION_FILTER_ALL && it != NotificationManager.INTERRUPTION_FILTER_UNKNOWN }
     fun toggleDnd() {
         val n = c.getSystemService(NotificationManager::class.java)
-        if (!n.isNotificationPolicyAccessGranted) { model.toast("Bitte Tageslicht den Zugriff auf „Nicht stören“ erlauben"); go(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS); return }
+        if (!n.isNotificationPolicyAccessGranted) { model.toast(tr("Bitte Tageslicht den Zugriff auf „Nicht stören“ erlauben", "Please allow Tageslicht access to “Do Not Disturb”")); go(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS); return }
         n.setInterruptionFilter(if (dnd) NotificationManager.INTERRUPTION_FILTER_ALL else NotificationManager.INTERRUPTION_FILTER_PRIORITY)
         main.postDelayed({ checks++ }, 250)
     }
-    private fun mayWrite(): Boolean { if (Settings.System.canWrite(c)) return true; model.toast("Bitte „Systemeinstellungen ändern“ erlauben"); go(Settings.ACTION_MANAGE_WRITE_SETTINGS, true); return false }
+    private fun mayWrite(): Boolean { if (Settings.System.canWrite(c)) return true; model.toast(tr("Bitte „Systemeinstellungen ändern“ erlauben", "Please allow “Modify system settings”")); go(Settings.ACTION_MANAGE_WRITE_SETTINGS, true); return false }
     val turns get() = Settings.System.getInt(c.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) != 0
     fun toggleTurns() { if (mayWrite()) { Settings.System.putInt(c.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (turns) 0 else 1); checks++ } }
     /** Die Wurzel verteilt den Regler so, dass sich dunkle Stufen fein einstellen lassen. */
@@ -193,34 +192,34 @@ class PanelHost(val c: Context, val floating: Boolean, val quit: () -> Unit) {
     private val write get() = if (Settings.System.canWrite(c)) null else Glyphs.lock
     val autoLight get() = Settings.System.getInt(c.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0) == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
     val timeout get() = Settings.System.getInt(c.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, 60_000)
-    fun start(i: Intent) = gate { runCatching { app.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { model.toast("Keine passende App gefunden") }; closing = true }
+    fun start(i: Intent) = gate { runCatching { app.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { model.toast(tr("Keine passende App gefunden", "No matching app found")) }; closing = true }
 
     /** WLAN, Daten, Bluetooth und Ähnliches schaltet der Switcher. Ohne Bedienungshilfe öffnet sich die Seite von Android. */
     @Suppress("UNUSED_PARAMETER")
     fun tile(key: String, state: Int): Tile? = when (key) {
-        "wlan" -> Tile(key, "WLAN", Glyphs.wifi, isOn(key), open) { flip(key) }
-        "daten" -> Tile(key, "Mobile Daten", Glyphs.data, isOn(key), open) { flip(key) }
+        "wlan" -> Tile(key, tr("WLAN", "Wi-Fi"), Glyphs.wifi, isOn(key), open) { flip(key) }
+        "daten" -> Tile(key, tr("Mobile Daten", "Mobile data"), Glyphs.data, isOn(key), open) { flip(key) }
         "bluetooth" -> Tile(key, "Bluetooth", Glyphs.bluetooth, isOn(key), if (AskActivity.allowed(c)) open else Glyphs.lock) { flip(key) }
-        "licht" -> Tile(key, "Licht", Glyphs.torch, torch) { toggleTorch() }
+        "licht" -> Tile(key, tr("Licht", "Light"), Glyphs.torch, torch) { toggleTorch() }
         "vibration" -> Tile(key, "Vibration", Glyphs.vibrate, quiet) { toggleQuiet() }
-        "stoeren" -> Tile(key, "Nicht stören", Glyphs.moon, dnd, if (c.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted) null else Glyphs.lock) { toggleDnd() }
-        "drehen" -> Tile(key, "Drehen", Glyphs.rotate, turns, write) { toggleTurns() }
+        "stoeren" -> Tile(key, tr("Nicht stören", "Do Not Disturb"), Glyphs.moon, dnd, if (c.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted) null else Glyphs.lock) { toggleDnd() }
+        "drehen" -> Tile(key, tr("Drehen", "Rotate"), Glyphs.rotate, turns, write) { toggleTurns() }
         "foto" -> if (VolumeKeys.live == null) null else Tile(key, "Screenshot", Glyphs.shot) { system(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT) }
-        "sperren" -> if (VolumeKeys.live == null) null else Tile(key, "Sperren", Glyphs.lock) { system(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) }
-        "auto" -> Tile(key, "Auto-Hell", Glyphs.auto, autoLight, write) { if (mayWrite()) { Settings.System.putInt(c.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, if (autoLight) 0 else 1); checks++ } }
-        "wach" -> Tile(key, timeout.let { if (it > 3_600_000) "Immer an" else if (it < 60_000) "An: " + it / 1000 + " Sek" else "An: " + it / 60_000 + " Min" }, Glyphs.sun, timeout >= 300_000, write) { if (isLocked) unlocked {} else if (mayWrite()) { Settings.System.putInt(c.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, if (timeout < 60_000) 60_000 else if (timeout < 300_000) 300_000 else 30_000); checks++ } }
-        "wecker" -> Tile(key, "Wecker", Glyphs.clock) { start(Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)) }
-        "timer" -> Tile(key, if (model.timers.now != null) "Timer läuft" else "Timer", Glyphs.timer, model.timers.now != null) { detail = "timer" }
-        "modus" -> Tile(key, if (model.mode == "normal") "Modus" else Modes.name(model.mode), Glyphs.modes, model.mode != "normal") { detail = "modus" }
-        "kamera" -> Tile(key, "Kamera", Glyphs.camera) { if (isLocked) { LockActivity.live?.camera(); closing = true } else start(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) }
-        "rechner" -> Tile(key, "Rechner", Glyphs.calc) { start(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR)) }
-        "apps" -> if (VolumeKeys.live == null) null else Tile(key, "Letzte Apps", Glyphs.recents) { gate { system(AccessibilityService.GLOBAL_ACTION_RECENTS) } }
-        "aus" -> if (VolumeKeys.live == null) null else Tile(key, "Ausschalten", Glyphs.power) { system(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG) }
-        "standort" -> Tile(key, "Standort", Glyphs.pin, isOn(key), open) { flip(key) }
-        "flug" -> Tile(key, "Flugmodus", Glyphs.plane, isOn(key), Glyphs.swapOut) { flip(key) }
-        "sparen" -> Tile(key, "Akku sparen", Glyphs.battery, isOn(key), open) { flip(key) }
+        "sperren" -> if (VolumeKeys.live == null) null else Tile(key, tr("Sperren", "Lock"), Glyphs.lock) { system(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) }
+        "auto" -> Tile(key, tr("Auto-Hell", "Auto bright"), Glyphs.auto, autoLight, write) { if (mayWrite()) { Settings.System.putInt(c.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, if (autoLight) 0 else 1); checks++ } }
+        "wach" -> Tile(key, timeout.let { if (it > 3_600_000) tr("Immer an", "Always on") else if (it < 60_000) tr("An: ", "On: ") + it / 1000 + tr(" Sek", " sec") else tr("An: ", "On: ") + it / 60_000 + tr(" Min", " min") }, Glyphs.sun, timeout >= 300_000, write) { if (isLocked) unlocked {} else if (mayWrite()) { Settings.System.putInt(c.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, if (timeout < 60_000) 60_000 else if (timeout < 300_000) 300_000 else 30_000); checks++ } }
+        "wecker" -> Tile(key, tr("Wecker", "Alarm"), Glyphs.clock) { start(Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)) }
+        "timer" -> Tile(key, if (model.timers.now != null) tr("Timer läuft", "Timer running") else "Timer", Glyphs.timer, model.timers.now != null) { detail = "timer" }
+        "modus" -> Tile(key, if (model.mode == "normal") tr("Modus", "Mode") else Modes.name(model.mode), Glyphs.modes, model.mode != "normal") { detail = "modus" }
+        "kamera" -> Tile(key, tr("Kamera", "Camera"), Glyphs.camera) { if (isLocked) { LockActivity.live?.camera(); closing = true } else start(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) }
+        "rechner" -> Tile(key, tr("Rechner", "Calculator"), Glyphs.calc) { start(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR)) }
+        "apps" -> if (VolumeKeys.live == null) null else Tile(key, tr("Letzte Apps", "Recent apps"), Glyphs.recents) { gate { system(AccessibilityService.GLOBAL_ACTION_RECENTS) } }
+        "aus" -> if (VolumeKeys.live == null) null else Tile(key, tr("Ausschalten", "Power off"), Glyphs.power) { system(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG) }
+        "standort" -> Tile(key, tr("Standort", "Location"), Glyphs.pin, isOn(key), open) { flip(key) }
+        "flug" -> Tile(key, tr("Flugmodus", "Airplane mode"), Glyphs.plane, isOn(key), Glyphs.swapOut) { flip(key) }
+        "sparen" -> Tile(key, tr("Akku sparen", "Battery saver"), Glyphs.battery, isOn(key), open) { flip(key) }
         "hotspot" -> Tile(key, "Hotspot", Glyphs.hotspot, isOn(key), open) { flip(key) }
-        "optionen" -> Tile(key, "Optionen", Glyphs.gear) { go(Settings.ACTION_SETTINGS); closing = true }
+        "optionen" -> Tile(key, tr("Optionen", "Settings"), Glyphs.gear) { go(Settings.ACTION_SETTINGS); closing = true }
         else -> model.visible.find { "app:" + it.key == key }?.let { app -> Tile(key, app.label, Glyphs.home, false, null, app) { gate { model.launch(app); closing = true } } }
     }
 
@@ -303,21 +302,21 @@ private fun PanelBody(a: PanelHost) {
             if (a.edit) { Spacer(Modifier.height(40.dp)); return@Column }
             Column(Modifier.padding(top = 18.dp), Arrangement.spacedBy(12.dp)) {
                 val may = remember(state) { Settings.System.canWrite(a.c) }
-                SkinSlider(remember(state) { a.light }, Glyphs.sun, "Helligkeit") { if (may) a.changeLight(it) else a.askLight() }
+                SkinSlider(remember(state) { a.light }, Glyphs.sun, tr("Helligkeit", "Brightness")) { if (may) a.changeLight(it) else a.askLight() }
                 val max = remember { a.audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }
-                SkinSlider(remember(state) { a.audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max }, Glyphs.speaker, "Lautstärke") { runCatching { a.audio.setStreamVolume(AudioManager.STREAM_MUSIC, (it * max).roundToInt(), 0) } }
+                SkinSlider(remember(state) { a.audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max }, Glyphs.speaker, tr("Lautstärke", "Volume")) { runCatching { a.audio.setStreamVolume(AudioManager.STREAM_MUSIC, (it * max).roundToInt(), 0) } }
             }
             MusicCard(m.media, Modifier.padding(top = 14.dp).fillMaxWidth()) { a.openMusic() }
             val notes = if (locked && !m.design.lockNotes) emptyList() else m.lockNotes.filter { it.key !in a.gone }
-            if (!remember(state) { NoteService.allowed(a.c) }) Pill("Mitteilungen anzeigen: Zugriff erlauben", Modifier.padding(top = 14.dp).fillMaxWidth()) { a.go(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
+            if (!remember(state) { NoteService.allowed(a.c) }) Pill(tr("Mitteilungen anzeigen: Zugriff erlauben", "Show notifications: allow access"), Modifier.padding(top = 14.dp).fillMaxWidth()) { a.go(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) }
             else if (notes.isEmpty() && a.tidied) Tidied()
-            else if (notes.isEmpty() && !(locked && !m.design.lockNotes)) Text("Keine Mitteilungen", Modifier.fillMaxWidth().padding(top = 26.dp, bottom = 8.dp), color = Soft, fontSize = 15.sp, textAlign = TextAlign.Center)
+            else if (notes.isEmpty() && !(locked && !m.design.lockNotes)) Text(tr("Keine Mitteilungen", "No notifications"), Modifier.fillMaxWidth().padding(top = 26.dp, bottom = 8.dp), color = Soft, fontSize = 15.sp, textAlign = TextAlign.Center)
             Column(Modifier.padding(top = 14.dp).animateContentSize(spring(.85f, 380f)), Arrangement.spacedBy(9.dp)) { for (n in if (ready) notes else notes.take(3)) key(n.key) { NoteRow(m, n, a.flying[n.key], locked && !m.design.lockNoteText) { a.open(n) } } }
             Row(Modifier.padding(top = 16.dp), Arrangement.spacedBy(10.dp)) {
-                if (notes.isNotEmpty()) Pill("Alle löschen", Modifier.weight(1f)) { a.clear(notes) }
-                Pill("Android-Leiste", Modifier.weight(1f)) { a.androidPanel() }
+                if (notes.isNotEmpty()) Pill(tr("Alle löschen", "Clear all"), Modifier.weight(1f)) { a.clear(notes) }
+                Pill(tr("Android-Leiste", "Android panel"), Modifier.weight(1f)) { a.androidPanel() }
             }
-            Box(Modifier.fillMaxWidth().height(48.dp).pointerInput(Unit) { detectVerticalDragGestures(onDragEnd = { drop(0f) }) { c, y -> c.consume(); drag(y) } }.clickable(null, null) { a.closing = true }.semantics { contentDescription = "Schließen" }, Alignment.Center) { Box(Modifier.size(44.dp, 5.dp).clip(CircleShape).background(Color.White.copy(.5f))) }
+            Box(Modifier.fillMaxWidth().height(48.dp).pointerInput(Unit) { detectVerticalDragGestures(onDragEnd = { drop(0f) }) { c, y -> c.consume(); drag(y) } }.clickable(null, null) { a.closing = true }.semantics { contentDescription = tr("Schließen", "Close") }, Alignment.Center) { Box(Modifier.size(44.dp, 5.dp).clip(CircleShape).background(Color.White.copy(.5f))) }
         }
     }
 }
@@ -329,7 +328,7 @@ class Tile(val key: String, val name: String, val icon: ImageVector, val on: Boo
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TilePages(tiles: List<Tile>, grow: () -> Float, ready: Boolean, busy: String?, onEdit: () -> Unit, onLong: (Tile) -> Unit, onTile: (Tile) -> Unit) {
-    val all = tiles + Tile("edit", "Hinzufügen", Glyphs.plus) { onEdit() }
+    val all = tiles + Tile("edit", tr("Hinzufügen", "Add"), Glyphs.plus) { onEdit() }
     val pages = all.chunked(8)
     val pager = androidx.compose.foundation.pager.rememberPagerState { pages.size }
     androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxWidth(), beyondViewportPageCount = if (ready) 1 else 0, verticalAlignment = Alignment.Top) { i ->
@@ -342,12 +341,12 @@ private fun TilePages(tiles: List<Tile>, grow: () -> Float, ready: Boolean, busy
 private fun TileEditor(a: PanelHost, now: List<Tile>, done: () -> Unit) {
     val m = a.model
     fun save(l: List<String>) = m.change("tiles", l.joinToString(","))
-    Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) { Text("Deine Schalter", Modifier.weight(1f), fontSize = 20.sp); Pill("Fertig", Modifier.width(110.dp), done) }
-    Text("Antippen entfernt. Gedrückt halten und ziehen verschiebt.", fontSize = 13.sp, color = Soft)
+    Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) { Text(tr("Deine Schalter", "Your switches"), Modifier.weight(1f), fontSize = 20.sp); Pill(tr("Fertig", "Done"), Modifier.width(110.dp), done) }
+    Text(tr("Antippen entfernt. Gedrückt halten und ziehen verschiebt.", "Tap to remove. Hold and drag to move."), fontSize = 13.sp, color = Soft)
     SortGrid(now, { m.buzz() }, { t -> m.buzz(); save(m.design.tiles - t.key) }) { keys -> save(keys + m.design.tiles.filter { it !in keys }) }
     val more = PanelHost.ALL.filter { it !in m.design.tiles }.mapNotNull { a.tile(it, a.checks) }
-    Text("Hinzufügen", Modifier.padding(top = 26.dp), fontSize = 20.sp)
-    if (more.isEmpty()) Text("Alle Schalter sind schon drin", fontSize = 13.sp, color = Soft)
+    Text(tr("Hinzufügen", "Add"), Modifier.padding(top = 26.dp), fontSize = 20.sp)
+    if (more.isEmpty()) Text(tr("Alle Schalter sind schon drin", "All switches are already in"), fontSize = 13.sp, color = Soft)
     Grid(more, Glyphs.plus) { t -> m.buzz(); save(m.design.tiles + t.key) }
     Text("Apps", Modifier.padding(top = 26.dp), fontSize = 20.sp)
     Grid(m.visible.filter { "app:" + it.key !in m.design.tiles }.mapNotNull { a.tile("app:" + it.key, 0) }, Glyphs.plus) { t -> m.buzz(); save(m.design.tiles + t.key) }
@@ -439,8 +438,8 @@ private fun DayArc(a: PanelHost) {
         }
         Column(Modifier.padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             ClockText(now, d.font, 54)
-            Text(java.text.SimpleDateFormat(DateFormat.getBestDateTimePattern(Locale.GERMANY, "EEEEdMMMM"), Locale.GERMANY).format(Date(now)), fontSize = 15.sp)
-            Text("Akku " + battery + " %" + (m.temperature?.let { "  ·  " + it + "°" } ?: ""), fontSize = 13.sp, color = Soft)
+            Text(java.text.SimpleDateFormat(DateFormat.getBestDateTimePattern(Sprache.ort, "EEEEdMMMM"), Sprache.ort).format(Date(now)), fontSize = 15.sp)
+            Text(tr("Akku ", "Battery ") + battery + " %" + (m.temperature?.let { "  ·  " + it + "°" } ?: ""), fontSize = 13.sp, color = Soft)
         }
     }
 }
@@ -490,7 +489,7 @@ private fun Tidied() {
             if (tick > 0) drawLine(tint, from, from + (mid - from) * (tick / .35f).coerceAtMost(1f), s.width, StrokeCap.Round)
             if (tick > .35f) drawLine(tint, mid, mid + (end - mid) * ((tick - .35f) / .65f), s.width, StrokeCap.Round)
         }
-        Text("Alles aufgeräumt", Modifier.padding(top = 10.dp), color = Soft, fontSize = 15.sp)
+        Text(tr("Alles aufgeräumt", "All cleared"), Modifier.padding(top = 10.dp), color = Soft, fontSize = 15.sp)
     }
 }
 
@@ -509,7 +508,7 @@ private fun NoteRow(m: Model, n: Note, fly: Int?, secret: Boolean, onOpen: () ->
         if (app != null) Image(app.icon, null, Modifier.size(38.dp)) else Image(Glyphs.bell, null, Modifier.padding(6.dp).size(26.dp))
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(n.app, fontSize = 12.sp, lineHeight = 15.sp, color = Soft, maxLines = 1)
-            if (secret) Text("Neue Mitteilung", fontSize = 15.sp, lineHeight = 19.sp)
+            if (secret) Text(tr("Neue Mitteilung", "New notification"), fontSize = 15.sp, lineHeight = 19.sp)
             else if (n.title.isNotBlank()) Text(n.title, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!secret && n.text.isNotBlank()) Text(n.text, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }

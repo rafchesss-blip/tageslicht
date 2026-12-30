@@ -11,8 +11,8 @@ import kotlin.random.Random
 
 /** Berechnete, nahtlos kachelbare Oberflächen. Symbole, Karten, Insel und Lautstärke teilen sie sich. */
 object Materials {
-    val SKINS = listOf("look" to "App-Look", "farbe" to "Farbverlauf", "glas" to "Glas", "fluffig" to "Fluffig", "gestrickt" to "Gestrickt", "neon" to "Neon", "lava" to "Lava", "galaxie" to "Galaxie",
-        "holo" to "Hologramm", "chrom" to "Chrom", "gold" to "Gold", "eis" to "Eis", "zucker" to "Zuckerstange", "regenbogen" to "Regenbogen")
+    val SKINS get() = listOf("look" to tr("App-Look", "App look"), "farbe" to tr("Farbverlauf", "Gradient"), "glas" to tr("Glas", "Glass"), "fluffig" to tr("Fluffig", "Fluffy"), "gestrickt" to tr("Gestrickt", "Knitted"), "neon" to "Neon", "lava" to "Lava", "galaxie" to tr("Galaxie", "Galaxy"),
+        "holo" to tr("Hologramm", "Hologram"), "chrom" to tr("Chrom", "Chrome"), "gold" to "Gold", "eis" to tr("Eis", "Ice"), "zucker" to tr("Zuckerstange", "Candy cane"), "regenbogen" to tr("Regenbogen", "Rainbow"))
     val TEXTURED = setOf("fluffig", "gestrickt", "lava", "galaxie", "holo", "chrom", "gold", "eis", "zucker")
     /** Diese Skins fließen. */
     val MOVING = setOf("lava", "galaxie", "holo", "chrom", "gold", "zucker", "regenbogen")

@@ -44,13 +44,13 @@ fun AppMenu(a: MainActivity, t: MenuTarget, onSwap: (Int) -> Unit, close: () -> 
             for (s in shortcuts) Entry(s.label, { if (s.icon != null) Image(s.icon, null, Modifier.size(24.dp)) else Spacer(Modifier.size(24.dp)) }) { close(); s.start() }
             if (shortcuts.isNotEmpty()) Divide()
             if (t.slot != null) {
-                Entry("Andere App hier", Glyphs.swap) { close(); onSwap(t.slot) }
-                Entry("Vom Homescreen nehmen", Glyphs.minus) { close(); m.setSlot(t.slot, null) }
-            } else if (app.key !in m.slots && app.key !in m.hidden) Entry("Auf den Homescreen", Glyphs.home) { close(); m.addToHome(app) }
-            if (app.key in m.hidden) Entry("Wieder zeigen", Glyphs.show) { close(); m.setHidden(app, false) } else Entry("Verstecken", Glyphs.hide) { close(); m.setHidden(app, true) }
+                Entry(tr("Andere App hier", "Other app here"), Glyphs.swap) { close(); onSwap(t.slot) }
+                Entry(tr("Vom Homescreen nehmen", "Remove from home screen"), Glyphs.minus) { close(); m.setSlot(t.slot, null) }
+            } else if (app.key !in m.slots && app.key !in m.hidden) Entry(tr("Auf den Homescreen", "Add to home screen"), Glyphs.home) { close(); m.addToHome(app) }
+            if (app.key in m.hidden) Entry(tr("Wieder zeigen", "Show again"), Glyphs.show) { close(); m.setHidden(app, false) } else Entry(tr("Verstecken", "Hide"), Glyphs.hide) { close(); m.setHidden(app, true) }
             Divide()
-            Entry("App-Info", Glyphs.info) { close(); m.info(app) }
-            Entry("Deinstallieren", Glyphs.trash, Color(0xFFFF9A8F)) { close(); a.uninstall(app) }
+            Entry(tr("App-Info", "App info"), Glyphs.info) { close(); m.info(app) }
+            Entry(tr("Deinstallieren", "Uninstall"), Glyphs.trash, Color(0xFFFF9A8F)) { close(); a.uninstall(app) }
         }
     }, Modifier.fillMaxSize().systemBarsPadding()) { items, c ->
         // Die Systemleisten sind schon abgezogen, die Symbolposition bezieht sich auf den ganzen Schirm.

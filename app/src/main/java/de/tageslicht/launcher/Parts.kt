@@ -125,7 +125,7 @@ object Glyphs {
 fun GlyphButton(icon: ImageVector, label: String, size: Dp = 24.dp, modifier: Modifier = Modifier, turn: Float = 0f, onClick: () -> Unit) =
     Box(modifier.size(size + 20.dp).clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = label }, Alignment.Center) { Image(icon, null, Modifier.size(size).graphicsLayer { rotationZ = turn }) }
 
-val FONTS = listOf("duenn" to "Fein", "fett" to "Kräftig", "serif" to "Klassisch", "schmal" to "Schmal", "mono" to "Technisch", "hand" to "Handschrift")
+val FONTS get() = listOf("duenn" to tr("Fein", "Thin"), "fett" to tr("Kräftig", "Bold"), "serif" to tr("Klassisch", "Classic"), "schmal" to tr("Schmal", "Narrow"), "mono" to tr("Technisch", "Technical"), "hand" to tr("Handschrift", "Handwriting"))
 fun clockStyle(font: String): Pair<FontFamily, FontWeight> = when (font) {
     "fett" -> FontFamily.SansSerif to FontWeight.Black
     "serif" -> FontFamily.Serif to FontWeight.Normal
@@ -191,7 +191,7 @@ fun MusicDeck(media: Media, t: Track) {
     }
     if (t.duration > 0) {
         val shown = held ?: progress
-        Canvas(Modifier.padding(top = 4.dp).fillMaxWidth().height(34.dp).semantics { contentDescription = "Fortschritt" }.then(if (!t.seekable) Modifier else Modifier.pointerInput(t.title) {
+        Canvas(Modifier.padding(top = 4.dp).fillMaxWidth().height(34.dp).semantics { contentDescription = tr("Fortschritt", "Progress") }.then(if (!t.seekable) Modifier else Modifier.pointerInput(t.title) {
             awaitEachGesture {
                 val down = awaitFirstDown(); down.consume()
                 held = (down.position.x / size.width).coerceIn(0f, 1f)
@@ -221,9 +221,9 @@ fun MusicDeck(media: Media, t: Track) {
     }
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
         t.extras.getOrNull(0)?.let { ExtraButton(media, it) }
-        GlyphButton(Glyphs.previous, "Zurück", 25.dp) { media.previous() }
-        GlyphButton(if (t.playing) Glyphs.pause else Glyphs.play, if (t.playing) "Pause" else "Abspielen", 32.dp) { media.toggle() }
-        GlyphButton(Glyphs.next, "Weiter", 25.dp) { media.next() }
+        GlyphButton(Glyphs.previous, tr("Zurück", "Previous"), 25.dp) { media.previous() }
+        GlyphButton(if (t.playing) Glyphs.pause else Glyphs.play, if (t.playing) "Pause" else tr("Abspielen", "Play"), 32.dp) { media.toggle() }
+        GlyphButton(Glyphs.next, tr("Weiter", "Next"), 25.dp) { media.next() }
         t.extras.getOrNull(1)?.let { ExtraButton(media, it) }
     }
 }

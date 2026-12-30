@@ -90,11 +90,14 @@ class MainActivity : ComponentActivity() {
         model.refreshInfo()
         model.media.start()
         syncLock()
-        checks++
     }
 
     override fun onResume() {
         super.onResume()
+        // Nach dem Festlegen startet Android die Seite neu, darum merkt sich das Model, dass nur noch das fehlte.
+        if (model.awaitHome && isHome(this)) { model.awaitHome = false; model.changeSetup(true) }
+        // Hier statt in onStart, denn hinter den kleinen Fragefenstern von Android läuft die Seite weiter.
+        checks++
         applySaving()
         city.running = true
     }
@@ -140,7 +143,7 @@ class MainActivity : ComponentActivity() {
             val b = v.snapshot()
             thread {
                 val ok = runCatching { WallpaperManager.getInstance(this).setBitmap(b, null, true, WallpaperManager.FLAG_LOCK) }.isSuccess
-                runOnUiThread { model.toast(if (ok) "Sperrbild gesetzt" else "Das hat nicht geklappt") }
+                runOnUiThread { model.toast(if (ok) tr("Sperrbild gesetzt", "Lock screen picture set") else tr("Das hat nicht geklappt", "That did not work")) }
             }
         }, 1800)
     }
@@ -154,11 +157,11 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     fun unlockSecret() {
         if (!getSystemService(KeyguardManager::class.java).isDeviceSecure) {
-            model.toast("Ohne Displaysperre ist das Versteck nicht geschützt")
+            model.toast(tr("Ohne Displaysperre ist das Versteck nicht geschützt", "Without a screen lock the hidden apps are not protected"))
             secretOpen = true
             return
         }
-        val prompt = BiometricPrompt.Builder(this).setTitle("Versteckte Apps")
+        val prompt = BiometricPrompt.Builder(this).setTitle(tr("Versteckte Apps", "Hidden apps"))
         if (Build.VERSION.SDK_INT >= 30) prompt.setAllowedAuthenticators(BIOMETRIC_WEAK or DEVICE_CREDENTIAL) else prompt.setDeviceCredentialAllowed(true)
         prompt.build().authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { secretOpen = true }
@@ -198,7 +201,7 @@ class MainActivity : ComponentActivity() {
     fun removeWidget(id: Int) { widgetHost.deleteAppWidgetId(id); model.saveWidgets(model.widgets.filter { it.id != id }) }
 
     @Suppress("DEPRECATION")
-    private fun startForResult(i: Intent, code: Int) { runCatching { startActivityForResult(i, code) }.onFailure { model.toast("Das geht auf diesem Gerät nicht") } }
+    private fun startForResult(i: Intent, code: Int) { runCatching { startActivityForResult(i, code) }.onFailure { model.toast(tr("Das geht auf diesem Gerät nicht", "Not possible on this device")) } }
 
     @SuppressLint("MissingSuperCall")
     @Deprecated("AppWidgetHost liefert sein Ergebnis nur über diesen Weg")
@@ -215,21 +218,23 @@ class MainActivity : ComponentActivity() {
 
     // Kleine Wege nach draußen
 
-    fun open(i: Intent) { runCatching { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { model.toast("Keine passende App gefunden") } }
+    fun open(i: Intent) { runCatching { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { model.toast(tr("Keine passende App gefunden", "No matching app found")) } }
     fun openClock() = open(Intent(AlarmClock.ACTION_SHOW_ALARMS))
     fun openEvent(e: Event) = open(Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, e.id)))
     fun openCalendar() = open(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR))
     fun uninstall(a: App) = open(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", a.component.packageName, null)).putExtra(Intent.EXTRA_USER, a.user))
     fun askCalendar() {
-        if (Build.VERSION.SDK_INT >= 23) requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR), CALENDAR)
+        ask(Manifest.permission.READ_CALENDAR, CALENDAR)
     }
 
-    fun askSound() {
+    fun askSound() = ask(Manifest.permission.RECORD_AUDIO, SOUND)
+
+    private val asked = mutableSetOf<String>()
+    private fun ask(permission: String, code: Int) {
         // Nach zweimaligem Ablehnen fragt Android nicht mehr, dann bleibt nur die App-Info.
-        if (askedSound && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
-        else { askedSound = true; requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), SOUND) }
+        if (!asked.add(permission) && !shouldShowRequestPermissionRationale(permission)) open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        else requestPermissions(arrayOf(permission), code)
     }
-    private var askedSound = false
 
     @Deprecated("Einfachster Weg für eine einzelne Berechtigung")
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {

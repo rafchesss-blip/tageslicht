@@ -46,7 +46,11 @@ class App(val key: String, val label: String, val component: ComponentName, val 
 data class WidgetItem(val id: Int, val x: Float, val y: Float, val w: Float, val h: Float) { companion object { const val HALF = -1f; const val FULL = -2f } }
 data class Event(val id: Long, val title: String, val begin: Long)
 
-class TagesApp : Application() { val model by lazy { Model(this) } }
+class TagesApp : Application() {
+    val model by lazy { Model(this) }
+    override fun onCreate() { super.onCreate(); Sprache.wahl = getSharedPreferences("tageslicht", Context.MODE_PRIVATE).getString("lang", null) ?: "auto" }
+    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); Sprache.system = c.locales[0].language }
+}
 
 /** Lebt so lange wie der Prozess, denn Homescreen, Sperrbildschirm und Dienste teilen ihn sich. */
 class Model(app: Application) {
@@ -66,12 +70,22 @@ class Model(app: Application) {
     val media = Media(app)
     var saving by mutableStateOf(prefs.getBoolean("saving", false)); private set
     var hintSeen by mutableStateOf(prefs.getBoolean("hint", false)); private set
+    /** Einrichtung beim ersten Öffnen. Wer Tageslicht schon länger hat, sieht sie nicht. */
+    var setupDone by mutableStateOf(prefs.getBoolean("setup", hintSeen)); private set
+    /** Die Einrichtung wartet nur noch darauf, dass Tageslicht der Launcher wird. */
+    var awaitHome = false
+    fun changeSetup(done: Boolean) { setupDone = done; prefs.edit { putBoolean("setup", done) } }
     var place by mutableStateOf(prefs.getString("place", null)); private set
     var lat by mutableStateOf(prefs.getString("lat", null)?.toDoubleOrNull()); private set
     var lon by mutableStateOf(prefs.getString("lon", null)?.toDoubleOrNull()); private set
     var temperature by mutableStateOf<Int?>(null); private set
-    var weatherText by mutableStateOf(""); private set
     private var weatherCode by mutableStateOf<Int?>(null)
+    val weatherText get() = when (weatherCode) {
+        null -> ""
+        0 -> tr("Klar", "Clear"); 1, 2 -> tr("Leicht bewölkt", "Partly cloudy"); 3 -> tr("Bedeckt", "Overcast"); 45, 48 -> tr("Nebel", "Fog")
+        in 51..57 -> tr("Nieselregen", "Drizzle"); in 61..67 -> tr("Regen", "Rain"); in 71..77 -> tr("Schnee", "Snow")
+        in 80..82 -> tr("Schauer", "Showers"); 85, 86 -> tr("Schneeschauer", "Snow showers"); else -> tr("Gewitter", "Thunderstorm")
+    }
     /** Was der Hintergrund zeigen soll. */
     val sky get() = Weather.chosen(design.sky, weatherCode)
     var event by mutableStateOf<Event?>(null); private set
@@ -123,6 +137,8 @@ class Model(app: Application) {
     private var freeTry = 0L
     private fun readFree(): List<FreeTime> = runCatching { val a = JSONArray(prefs.getString("free", "[]")); List(a.length()) { a.getJSONArray(it).run { FreeTime(getString(0), getString(1), getString(2)) } } }.getOrDefault(emptyList())
     fun changeLand(code: String) { change("land", code); free = emptyList(); freeTry = 0; prefs.edit { remove("free"); remove("freeFor") }; checkMode() }
+    /** Die Namen der Ferien kommen fertig übersetzt und werden darum neu geladen. */
+    fun changeLanguage(l: String) { Sprache.wahl = l; prefs.edit { putString("lang", l); remove("freeFor") }; freeTry = 0; checkMode() }
     /** Holt die Termine einmal pro Woche, und nur wenn der Modus Schule von selbst wechselt. Übertragen wird nur das Bundesland. */
     private fun loadFree() {
         if (!Modes.auto(design, "schule") || !design.schoolFree) return
@@ -141,7 +157,7 @@ class Model(app: Application) {
             val land = design.land
             val c = java.util.Calendar.getInstance(); c.add(java.util.Calendar.DAY_OF_MONTH, -1); val a = Modes.day(c); c.add(java.util.Calendar.DAY_OF_MONTH, 400); val b = Modes.day(c)
             val list = runCatching { withContext(Dispatchers.IO) { listOf("SchoolHolidays", "PublicHolidays").flatMap { what ->
-                val all = JSONArray(load("https://openholidaysapi.org/" + what + "?countryIsoCode=DE&languageIsoCode=DE&validFrom=" + a + "&validTo=" + b + "&subdivisionCode=DE-" + land))
+                val all = JSONArray(load("https://openholidaysapi.org/" + what + "?countryIsoCode=DE&languageIsoCode=" + Sprache.code.uppercase() + "&validFrom=" + a + "&validTo=" + b + "&subdivisionCode=DE-" + land))
                 List(all.length()) { all.getJSONObject(it).run { FreeTime(getString("startDate"), getString("endDate"), getJSONArray("name").getJSONObject(0).getString("text")) } }
             } } }.getOrNull()
             if (list.isNullOrEmpty() || land != design.land) return@launch
@@ -234,7 +250,7 @@ class Model(app: Application) {
                 }.getOrNull()
             }
         }
-        if (names.size < uris.size) toast("Einige Fotos konnten nicht geladen werden")
+        if (names.size < uris.size) toast(tr("Einige Fotos konnten nicht geladen werden", "Some photos could not be loaded"))
         if (names.isNotEmpty()) { changeBackdrop(lock, "photos", backdrop(lock).photos + names); changeBackdrop(lock, "kind", "fotos") }
     }
 
@@ -321,14 +337,14 @@ class Model(app: Application) {
     fun addToHome(app: App) {
         if (app.key in slots) return
         val free = slots.indices.firstOrNull { it < 8 + 4 * (design.rows - 1) && slotApp(it) == null }
-        if (free == null) toast("Der Homescreen ist voll. Entferne zuerst eine App.") else setSlot(free, app.key)
+        if (free == null) toast(tr("Der Homescreen ist voll. Entferne zuerst eine App.", "The home screen is full. Remove an app first.")) else setSlot(free, app.key)
     }
 
     fun setHidden(app: App, hide: Boolean) {
         hidden = if (hide) hidden + app.key else hidden - app.key
         prefs.edit { putStringSet("hidden", hidden) }
         if (hide && app.key in slots) saveSlots(slots.map { if (it == app.key) null else it })
-        toast(if (hide) "${app.label} ist versteckt" else "${app.label} ist wieder sichtbar")
+        toast(if (hide) tr("${app.label} ist versteckt", "${app.label} is hidden") else tr("${app.label} ist wieder sichtbar", "${app.label} is visible again"))
     }
 
     fun changeSaving(v: Boolean) { saving = v; prefs.edit { putBoolean("saving", v) } }
@@ -344,7 +360,7 @@ class Model(app: Application) {
         prefs.edit { putString("widgets", JSONArray(w.map { JSONObject().put("id", it.id).put("x", it.x.toDouble()).put("y", it.y.toDouble()).put("w", it.w.toDouble()).put("h", it.h.toDouble()) }).toString()) }
     }
 
-    fun launch(app: App) { runCatching { launcherApps.startMainActivity(app.component, app.user, null, null) }.onFailure { toast("${app.label} lässt sich nicht öffnen") } }
+    fun launch(app: App) { runCatching { launcherApps.startMainActivity(app.component, app.user, null, null) }.onFailure { toast(tr("${app.label} lässt sich nicht öffnen", "${app.label} cannot be opened")) } }
     fun info(app: App) { runCatching { launcherApps.startAppDetailsActivity(app.component, app.user, null, null) } }
     fun drawable(app: App) = runCatching { launcherApps.getActivityList(app.component.packageName, app.user).first { it.componentName == app.component }.getIcon(0) }.getOrNull()
     fun toast(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_SHORT).show()
@@ -365,7 +381,7 @@ class Model(app: Application) {
                     val now = System.currentTimeMillis()
                     val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().appendPath("$now").appendPath("${now + 7 * 86_400_000L}").build()
                     ctx.contentResolver.query(uri, arrayOf("event_id", "title", "begin"), "allDay=0 AND begin>=? AND visible=1", arrayOf("$now"), "begin ASC")?.use { c ->
-                        if (c.moveToFirst()) Event(c.getLong(0), c.getString(1) ?: "Termin", c.getLong(2)) else null
+                        if (c.moveToFirst()) Event(c.getLong(0), c.getString(1) ?: tr("Termin", "Event"), c.getLong(2)) else null
                     }
                 }.getOrNull()
             }
@@ -378,9 +394,9 @@ class Model(app: Application) {
             prefs.edit { remove("place"); remove("lat"); remove("lon") }
             return@launch
         }
-        val result = runCatching { withContext(Dispatchers.IO) { get("https://geocoding-api.open-meteo.com/v1/search?count=1&language=de&name=" + URLEncoder.encode(name.trim(), "UTF-8")) } }
-        val hit = result.getOrElse { toast("Keine Verbindung zum Wetterdienst"); return@launch }.optJSONArray("results")?.optJSONObject(0)
-        if (hit == null) { toast("Ort nicht gefunden"); return@launch }
+        val result = runCatching { withContext(Dispatchers.IO) { get("https://geocoding-api.open-meteo.com/v1/search?count=1&language=" + Sprache.code + "&name=" + URLEncoder.encode(name.trim(), "UTF-8")) } }
+        val hit = result.getOrElse { toast(tr("Keine Verbindung zum Wetterdienst", "No connection to the weather service")); return@launch }.optJSONArray("results")?.optJSONObject(0)
+        if (hit == null) { toast(tr("Ort nicht gefunden", "Location not found")); return@launch }
         place = hit.getString("name"); lat = hit.getDouble("latitude"); lon = hit.getDouble("longitude")
         prefs.edit { putString("place", place); putString("lat", "$lat"); putString("lon", "$lon") }
         loadWeather()
@@ -394,11 +410,6 @@ class Model(app: Application) {
                 val c = it.getJSONObject("current")
                 temperature = c.getDouble("temperature_2m").roundToInt()
                 weatherCode = c.getInt("weather_code")
-                weatherText = when (weatherCode!!) {
-                    0 -> "Klar"; 1, 2 -> "Leicht bewölkt"; 3 -> "Bedeckt"; 45, 48 -> "Nebel"
-                    in 51..57 -> "Nieselregen"; in 61..67 -> "Regen"; in 71..77 -> "Schnee"
-                    in 80..82 -> "Schauer"; 85, 86 -> "Schneeschauer"; else -> "Gewitter"
-                }
                 weatherAt = System.currentTimeMillis()
             }
         }

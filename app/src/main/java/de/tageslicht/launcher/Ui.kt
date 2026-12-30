@@ -65,7 +65,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Date
-import java.util.Locale
 
 private val Rim = Color(0x38FFFFFF)
 private val SheetColor = Color(0xB80B122C)
@@ -94,7 +93,7 @@ fun LauncherUi(a: MainActivity) {
     var widgetPicker by remember { mutableStateOf(false) }
     var placeDialog by remember { mutableStateOf(false) }
     val now = a.now
-    val covered by remember { derivedStateOf { drawer.p > .5f || settings || widgetPicker || a.secretOpen } }
+    val covered by remember { derivedStateOf { drawer.p > .5f || settings || widgetPicker || a.secretOpen || !m.setupDone } }
 
     LaunchedEffect(a.homePresses) { if (a.homePresses > 0) { a.menu = null; drawer.go(false); settings = false; widgetPicker = false; a.widgetEdit = -1; placeDialog = false; pager.animateScrollToPage(0) } }
     LaunchedEffect(Unit) { snapshotFlow { pager.currentPage + pager.currentPageOffsetFraction }.collect { a.city.parallax = it } }
@@ -138,7 +137,7 @@ fun LauncherUi(a: MainActivity) {
                 drawer.height = constraints.maxHeight.toFloat()
                 val full = maxHeight
                 AndroidView({ a.city }, Modifier.fillMaxSize())
-                Box(Modifier.fillMaxSize().blur(blur).graphicsLayer { alpha = if (settings || widgetPicker || a.secretOpen) 0f else (1 - drawer.p * 2).coerceIn(0f, 1f) }) {
+                Box(Modifier.fillMaxSize().blur(blur).graphicsLayer { alpha = if (settings || widgetPicker || a.secretOpen || !m.setupDone) 0f else (1 - drawer.p * 2).coerceIn(0f, 1f) }) {
                     HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, userScrollEnabled = !covered && a.widgetEdit == -1) { page ->
                         if (page == 0) HomePage(a, now, Modifier.swipe(), { placeDialog = true }, { settings = true }) { pickSlot = it; drawer.go(true) }
                         else WidgetPage(a) { widgetPicker = true }
@@ -154,15 +153,16 @@ fun LauncherUi(a: MainActivity) {
                 val closed by remember { derivedStateOf { drawer.p == 0f } }
                 Drawer(a, drawer, pickSlot, (if (closed) Modifier.clearAndSetSemantics {} else Modifier).blur(blur).graphicsLayer { translationY = (1 - drawer.p) * full.toPx() }) { settings = true }
                 Sheet(a.secretOpen) { SecretSheet(a) }
-                Sheet(settings) { Customize(a, { placeDialog = true }) { settings = false } }
+                Sheet(settings && m.setupDone) { Customize(a, { placeDialog = true }) { settings = false } }
                 Sheet(widgetPicker) { WidgetPicker(a) { widgetPicker = false } }
                 a.menu?.let { t -> AppMenu(a, t, { pickSlot = it; drawer.go(true) }) { a.menu = null } }
                 if (placeDialog) PlaceDialog(m) { placeDialog = false }
-                if (!m.hintSeen) AlertDialog(
+                Sheet(!m.setupDone) { Setup(a) { m.changeSetup(true) } }
+                if (m.setupDone && !m.hintSeen) AlertDialog(
                     onDismissRequest = { m.closeHint() },
-                    title = { Text("Willkommen in der Stadt") },
-                    text = { Text("Nach oben wischen: alle Apps\nZur Seite wischen: Widgets, dort gedrückt halten fügt welche hinzu\nApp gedrückt halten: verstecken und mehr\nFreie Fläche gedrückt halten: alles gestalten\n\nSonne, Mond oder die Uhr gedrückt halten öffnet deine versteckten Apps. Merk dir das gut, es steht sonst nirgends.") },
-                    confirmButton = { TextButton({ m.closeHint() }) { Text("Verstanden") } })
+                    title = { Text(tr("Willkommen in der Stadt", "Welcome to the city")) },
+                    text = { Text(tr("Nach oben wischen: alle Apps\nZur Seite wischen: Widgets, dort gedrückt halten fügt welche hinzu\nApp gedrückt halten: verstecken und mehr\nFreie Fläche gedrückt halten: alles gestalten\n\nSonne, Mond oder die Uhr gedrückt halten öffnet deine versteckten Apps. Merk dir das gut, es steht sonst nirgends.", "Swipe up: all apps\nSwipe sideways: widgets, hold there to add some\nHold an app: hide and more\nHold an empty spot: customize everything\n\nHolding the sun, the moon or the clock opens your hidden apps. Remember this well, it is not written anywhere else.")) },
+                    confirmButton = { TextButton({ m.closeHint() }) { Text(tr("Verstanden", "Got it")) } })
             }
         }
     }
@@ -199,17 +199,17 @@ private fun HomePage(a: MainActivity, now: Long, swipe: Modifier, onPlace: () ->
         }
         val d = m.design
         Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 24.dp), horizontalAlignment = if (d.clockCenter) Alignment.CenterHorizontally else Alignment.Start) {
-            ClockText(now, d.font, d.clockSize, Modifier.padding(top = 8.dp).combinedClickable(null, null, onLongClickLabel = "Versteck", onLongClick = { a.unlockSecret() }) { a.openClock() })
-            Text(java.text.SimpleDateFormat(DateFormat.getBestDateTimePattern(Locale.GERMANY, "EEEEdMMMM"), Locale.GERMANY).format(Date(now)), Modifier.padding(start = 4.dp), fontSize = 17.sp, style = TextStyle(shadow = Shade))
+            ClockText(now, d.font, d.clockSize, Modifier.padding(top = 8.dp).combinedClickable(null, null, onLongClickLabel = tr("Versteck", "Hidden apps"), onLongClick = { a.unlockSecret() }) { a.openClock() })
+            Text(java.text.SimpleDateFormat(DateFormat.getBestDateTimePattern(Sprache.ort, "EEEEdMMMM"), Sprache.ort).format(Date(now)), Modifier.padding(start = 4.dp), fontSize = 17.sp, style = TextStyle(shadow = Shade))
             if (d.weather || d.event) Row(Modifier.padding(top = 20.dp).height(IntrinsicSize.Min), Arrangement.spacedBy(12.dp)) {
-                if (d.weather) InfoCard(m.place ?: "Wetter", Modifier.weight(1f), onPlace) {
-                    if (m.place == null) Text("Ort eintragen", fontSize = 15.sp)
+                if (d.weather) InfoCard(m.place ?: tr("Wetter", "Weather"), Modifier.weight(1f), onPlace) {
+                    if (m.place == null) Text(tr("Ort eintragen", "Enter location"), fontSize = 15.sp)
                     else { Text(m.temperature?.let { "$it°" } ?: "–", fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Light); Text(m.weatherText, fontSize = 15.sp, maxLines = 1) }
                 }
                 val e = m.event
-                if (d.event) InfoCard("Nächster Termin", Modifier.weight(1f), { if (!m.calendarAllowed) a.askCalendar() else if (e != null) a.openEvent(e) else a.openCalendar() }) {
-                    if (!m.calendarAllowed) Text("Kalender erlauben", fontSize = 15.sp)
-                    else if (e == null) Text("Diese Woche frei", fontSize = 15.sp)
+                if (d.event) InfoCard(tr("Nächster Termin", "Next event"), Modifier.weight(1f), { if (!m.calendarAllowed) a.askCalendar() else if (e != null) a.openEvent(e) else a.openCalendar() }) {
+                    if (!m.calendarAllowed) Text(tr("Kalender erlauben", "Allow calendar"), fontSize = 15.sp)
+                    else if (e == null) Text(tr("Diese Woche frei", "Nothing this week"), fontSize = 15.sp)
                     else { Text(eventTime(a, e, now), fontSize = 22.sp, maxLines = 1); Text(e.title, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 }
             }
@@ -239,7 +239,7 @@ private fun SlotRow(a: MainActivity, range: IntRange, onPick: (Int) -> Unit) {
         for (i in range) Box(Modifier.weight(1f), Alignment.TopCenter) {
             val app = m.slotApp(i)
             if (app != null) AppIcon(a, app, i) { m.launch(app) }
-            else if (m.apps.isNotEmpty()) Box(Modifier.size(m.design.iconSize.dp).clip(RoundedCornerShape(19.dp)).background(Color(0x14FFFFFF)).clickable { onPick(i) }.semantics { contentDescription = "App hinzufügen" }, Alignment.Center) { Text("+", color = Color.White.copy(.6f), fontSize = 24.sp) }
+            else if (m.apps.isNotEmpty()) Box(Modifier.size(m.design.iconSize.dp).clip(RoundedCornerShape(19.dp)).background(Color(0x14FFFFFF)).clickable { onPick(i) }.semantics { contentDescription = tr("App hinzufügen", "Add app") }, Alignment.Center) { Text("+", color = Color.White.copy(.6f), fontSize = 24.sp) }
         }
     }
 }
@@ -281,13 +281,13 @@ private fun Drawer(a: MainActivity, s: DrawerState, pickSlot: Int?, modifier: Mo
     }
     Column(modifier.fillMaxSize().background(SheetColor).pointerInput(Unit) {}.nestedScroll(scroll).statusBarsPadding().imePadding().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (pickSlot != null) "App auswählen" else "Alle Apps", Modifier.weight(1f), fontSize = 30.sp, fontWeight = FontWeight.Light)
-            TextButton(onSettings) { Text("Gestalten") }
+            Text(if (pickSlot != null) tr("App auswählen", "Choose app") else tr("Alle Apps", "All apps"), Modifier.weight(1f), fontSize = 30.sp, fontWeight = FontWeight.Light)
+            TextButton(onSettings) { Text(tr("Gestalten", "Customize")) }
         }
         val shape = RoundedCornerShape(20.dp)
         BasicTextField(query, { query = it }, Modifier.fillMaxWidth().padding(vertical = 12.dp).clip(shape).background(Color(0x24FFFFFF)).border(1.dp, Rim, shape).padding(18.dp, 14.dp), singleLine = true,
             textStyle = TextStyle(Color.White, 18.sp), cursorBrush = SolidColor(Color(m.design.tint)), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { list.firstOrNull()?.let(::choose) }),
-            decorationBox = { inner -> if (query.isEmpty()) Text("App suchen", color = Color.White.copy(.6f), fontSize = 18.sp); inner() })
+            decorationBox = { inner -> if (query.isEmpty()) Text(tr("App suchen", "Search apps"), color = Color.White.copy(.6f), fontSize = 18.sp); inner() })
         AppList(a, list, query.isNotBlank(), ::choose)
     }
 }
@@ -300,12 +300,12 @@ private fun Sheet(open: Boolean, content: @Composable ColumnScope.() -> Unit) = 
 @Composable
 private fun ColumnScope.SecretSheet(a: MainActivity) {
     val m = a.model
-    Text("Versteckt", fontSize = 30.sp, fontWeight = FontWeight.Light)
-    Text(if (m.secret.isEmpty()) "Noch nichts versteckt. Halte in der App-Übersicht eine App gedrückt und wähle „Verstecken“." else "Schließt sich, sobald du den Launcher verlässt.", Modifier.padding(top = 6.dp, bottom = 24.dp), color = Color.White.copy(.8f))
+    Text(tr("Versteckt", "Hidden"), fontSize = 30.sp, fontWeight = FontWeight.Light)
+    Text(if (m.secret.isEmpty()) tr("Noch nichts versteckt. Halte in der App-Übersicht eine App gedrückt und wähle „Verstecken“.", "Nothing hidden yet. Hold an app in the app overview and choose “Hide”.") else tr("Schließt sich, sobald du den Launcher verlässt.", "Closes as soon as you leave the launcher."), Modifier.padding(top = 6.dp, bottom = 24.dp), color = Color.White.copy(.8f))
     LazyVerticalGrid(GridCells.Fixed(4), Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         items(m.secret, { it.key }) { app -> Box(contentAlignment = Alignment.TopCenter) { AppIcon(a, app) { m.launch(app) } } }
     }
-    TextButton({ a.secretOpen = false }, Modifier.align(Alignment.CenterHorizontally)) { Text("Schließen") }
+    TextButton({ a.secretOpen = false }, Modifier.align(Alignment.CenterHorizontally)) { Text(tr("Schließen", "Close")) }
 }
 
 @Composable
@@ -317,9 +317,9 @@ fun Line(title: String, sub: String, onClick: () -> Unit, end: @Composable () ->
 @Composable
 private fun PlaceDialog(m: Model, close: () -> Unit) {
     var text by remember { mutableStateOf(m.place ?: "") }
-    AlertDialog(onDismissRequest = close, title = { Text("Dein Ort") },
-        text = { Column { Text("Der Ort wird an den Wetterdienst Open-Meteo geschickt. Leer lassen schaltet das Wetter ab.", Modifier.padding(bottom = 12.dp)); OutlinedTextField(text, { text = it }, singleLine = true, label = { Text("Ort") }) } },
-        confirmButton = { TextButton({ m.changePlace(text); close() }) { Text("Speichern") } }, dismissButton = { TextButton(close) { Text("Abbrechen") } })
+    AlertDialog(onDismissRequest = close, title = { Text(tr("Dein Ort", "Your location")) },
+        text = { Column { Text(tr("Der Ort wird an den Wetterdienst Open-Meteo geschickt. Leer lassen schaltet das Wetter ab.", "The location is sent to the weather service Open-Meteo. Leave it empty to turn the weather off."), Modifier.padding(bottom = 12.dp)); OutlinedTextField(text, { text = it }, singleLine = true, label = { Text(tr("Ort", "Location")) }) } },
+        confirmButton = { TextButton({ m.changePlace(text); close() }) { Text(tr("Speichern", "Save")) } }, dismissButton = { TextButton(close) { Text(tr("Abbrechen", "Cancel")) } })
 }
 
 @Composable

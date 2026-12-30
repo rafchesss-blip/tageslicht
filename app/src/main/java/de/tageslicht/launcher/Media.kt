@@ -85,7 +85,7 @@ class NoteService : NotificationListenerService() {
         return (chat.joinToString("\n").ifBlank { null } ?: x.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.ifBlank { null } ?: lines?.ifBlank { null } ?: x.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: "").trim()
     }
 
-    private fun appName(p: String) = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(p, 0)).toString() }.getOrDefault("Mitteilung")
+    private fun appName(p: String) = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(p, 0)).toString() }.getOrDefault(tr("Mitteilung", "Notification"))
 
     @Suppress("DEPRECATION")
     private fun call(s: StatusBarNotification): Call? {
@@ -99,7 +99,7 @@ class NoteService : NotificationListenerService() {
         if (answer == null && end == null) return null
         val type = x.getInt("android.callType", 0)
         val incoming = type == 1 || type != 2 && answer != null
-        val name = x.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.ifBlank { null } ?: "Anruf"
+        val name = x.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.ifBlank { null } ?: tr("Anruf", "Call")
         val more = actions.filter { it !== yes && it !== no && it.actionIntent != answer && it.actionIntent != end }.take(2).map { it.title.toString() to it.actionIntent }
         return Call(s.key, s.packageName, name, appName(s.packageName), incoming, if (n.`when` > 0) n.`when` else s.postTime, if (incoming) answer else null, end, more, n.contentIntent)
     }
@@ -184,7 +184,7 @@ class Media(private val ctx: Context) {
             d.setTint(android.graphics.Color.WHITE)
             Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888).also { d.setBounds(0, 0, 72, 72); d.draw(android.graphics.Canvas(it)) }.asImageBitmap()
         }.getOrNull() }
-        Track.Extra(a.name?.toString() ?: "Mehr", icon, a.action)
+        Track.Extra(a.name?.toString() ?: tr("Mehr", "More"), icon, a.action)
     }
 
     fun extra(e: Track.Extra) { runCatching { current?.transportControls?.sendCustomAction(e.action, null) } }

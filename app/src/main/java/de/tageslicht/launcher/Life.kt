@@ -20,7 +20,7 @@ data class Life(val season: String = "", val alive: Boolean = false, val beat: B
     val lit get() = if (power < 0) .55f else .03f + .67f * power
 
     companion object {
-        val PICKS = listOf("echt" to "Echt", "aus" to "Aus", "fruehling" to "Frühling", "sommer" to "Sommer", "herbst" to "Herbst", "winter" to "Winter", "silvester" to "Silvester")
+        val PICKS get() = listOf("echt" to tr("Echt", "Real"), "aus" to tr("Aus", "Off"), "fruehling" to tr("Frühling", "Spring"), "sommer" to tr("Sommer", "Summer"), "herbst" to tr("Herbst", "Autumn"), "winter" to "Winter", "silvester" to tr("Silvester", "New Year's Eve"))
         fun season(pick: String, now: Long): String {
             if (pick == "aus") return ""
             if (pick != "echt") return pick

@@ -8,9 +8,9 @@ import kotlin.math.max
 
 /** Zeichnet App-Symbole im gewählten Look. */
 object IconStudio {
-    val LOOKS = listOf("glas" to "Durchsichtig", "getoent" to "Getönt", "farbe" to "Farbe", "dunkel" to "Dunkel", "original" to "Original",
-        "minimal" to "Minimalistisch", "gestrickt" to "Gestrickt", "fluffig" to "Fluffig", "knete" to "Knete", "neon" to "Neon", "lava" to "Lava", "galaxie" to "Galaxie", "holo" to "Hologramm",
-        "chrom" to "Chrom", "gold" to "Gold", "eis" to "Eis", "zucker" to "Zuckerstange", "pixel" to "Pixel", "text" to "Nur Text")
+    val LOOKS get() = listOf("glas" to tr("Durchsichtig", "Transparent"), "getoent" to tr("Getönt", "Tinted"), "farbe" to tr("Farbe", "Color"), "dunkel" to tr("Dunkel", "Dark"), "original" to "Original",
+        "minimal" to tr("Minimalistisch", "Minimalist"), "gestrickt" to tr("Gestrickt", "Knitted"), "fluffig" to tr("Fluffig", "Fluffy"), "knete" to tr("Knete", "Clay"), "neon" to "Neon", "lava" to "Lava", "galaxie" to tr("Galaxie", "Galaxy"), "holo" to tr("Hologramm", "Hologram"),
+        "chrom" to tr("Chrom", "Chrome"), "gold" to "Gold", "eis" to tr("Eis", "Ice"), "zucker" to tr("Zuckerstange", "Candy cane"), "pixel" to "Pixel", "text" to tr("Nur Text", "Text only"))
 
     fun mix(a: Int, b: Int, p: Float) = SceneView.mix(a, b, p)
     private fun alpha(c: Int, a: Float) = SceneView.alpha(c, a)

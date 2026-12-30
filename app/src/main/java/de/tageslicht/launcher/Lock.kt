@@ -42,15 +42,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.util.Date
-import java.util.Locale
 
 /** Hält die App wach, damit sie das Ausschalten des Displays mitbekommt. */
 class LockService : Service() {
     override fun onBind(i: Intent?): IBinder? = null
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("sperre", "Sperrbildschirm", NotificationManager.IMPORTANCE_MIN))
-        val n = Notification.Builder(this, "sperre").setSmallIcon(R.drawable.ic_mono).setContentTitle("Sperrbildschirm ist aktiv")
+        nm.createNotificationChannel(NotificationChannel("sperre", tr("Sperrbildschirm", "Lock screen"), NotificationManager.IMPORTANCE_MIN))
+        val n = Notification.Builder(this, "sperre").setSmallIcon(R.drawable.ic_mono).setContentTitle(tr("Sperrbildschirm ist aktiv", "Lock screen is active"))
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(1, n)
         (application as TagesApp).model
@@ -177,13 +176,13 @@ private fun LockUi(a: LockActivity) {
         })
         val lift by animateFloatAsState(a.lift, spring(stiffness = Spring.StiffnessMedium), label = "")
         Column(Modifier.fillMaxSize().systemBarsPadding().graphicsLayer { translationY = -lift * reach; alpha = 1 - lift * .9f }.padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(java.text.SimpleDateFormat(DateFormat.getBestDateTimePattern(Locale.GERMANY, "EEEEdMMMM"), Locale.GERMANY).format(Date(a.now)), Modifier.padding(top = 44.dp), fontSize = 19.sp, style = TextStyle(shadow = Shade))
+            Text(java.text.SimpleDateFormat(DateFormat.getBestDateTimePattern(Sprache.ort, "EEEEdMMMM"), Sprache.ort).format(Date(a.now)), Modifier.padding(top = 44.dp), fontSize = 19.sp, style = TextStyle(shadow = Shade))
             ClockText(a.now, d.lockFont, d.lockClockSize)
             LockCards(m, a.battery, a.charging, a.now, Modifier.padding(top = 14.dp))
             m.timers.now?.let { t ->
                 Row(Modifier.padding(top = 12.dp).fillMaxWidth().card(24.dp).padding(18.dp, 8.dp, 8.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (m.timers.ringing) "Timer fertig" else remaining(t), Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Light, maxLines = 1)
-                    Pill("Stopp", Modifier) { m.timers.stop() }
+                    Text(if (m.timers.ringing) tr("Timer fertig", "Timer done") else remaining(t), Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Light, maxLines = 1)
+                    Pill(tr("Stopp", "Stop"), Modifier) { m.timers.stop() }
                 }
             }
             if (d.lockMusic) MusicCard(m.media, Modifier.padding(top = 12.dp).fillMaxWidth()) { a.unlock { runCatching { m.media.openApp()?.send() } } }
@@ -195,15 +194,15 @@ private fun LockUi(a: LockActivity) {
                     if (d.lockNoteText) {
                         Text(n.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (n.text.isNotBlank()) Text(n.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    } else Text("Neue Mitteilung", fontSize = 16.sp)
+                    } else Text(tr("Neue Mitteilung", "New notification"), fontSize = 16.sp)
                 }
-                if (list.size > room) Text("und " + (list.size - room) + " weitere", Modifier.fillMaxWidth(), fontSize = 14.sp, textAlign = TextAlign.Center, style = TextStyle(shadow = Shade))
+                if (list.size > room) Text(tr("und ", "and ") + (list.size - room) + tr(" weitere", " more"), Modifier.fillMaxWidth(), fontSize = 14.sp, textAlign = TextAlign.Center, style = TextStyle(shadow = Shade))
             }
             Spacer(Modifier.weight(1f))
             Row(Modifier.fillMaxWidth().padding(bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (d.lockButtons) GlyphButton(Glyphs.torch, "Taschenlampe", 26.dp, Modifier.card(23.dp).background(if (a.torch) Color(d.tint) else Color.Transparent)) { a.toggleTorch() }
-                Text("Nach oben wischen", Modifier.weight(1f), fontSize = 14.sp, textAlign = TextAlign.Center, style = TextStyle(shadow = Shade))
-                if (d.lockButtons) GlyphButton(Glyphs.camera, "Kamera", 26.dp, Modifier.card(23.dp)) { a.camera() }
+                if (d.lockButtons) GlyphButton(Glyphs.torch, tr("Taschenlampe", "Flashlight"), 26.dp, Modifier.card(23.dp).background(if (a.torch) Color(d.tint) else Color.Transparent)) { a.toggleTorch() }
+                Text(tr("Nach oben wischen", "Swipe up"), Modifier.weight(1f), fontSize = 14.sp, textAlign = TextAlign.Center, style = TextStyle(shadow = Shade))
+                if (d.lockButtons) GlyphButton(Glyphs.camera, tr("Kamera", "Camera"), 26.dp, Modifier.card(23.dp)) { a.camera() }
             }
         }
         a.panel?.let { PanelUi(it) }
@@ -223,7 +222,7 @@ fun LockCards(m: Model, battery: Int, charging: Boolean, now: Long, modifier: Mo
                 drawArc(Color.White.copy(.2f), 0f, 360f, false, style = s)
                 drawArc(if (battery <= 15) Color(0xFFFF7B6E) else Color(d.tint), -90f, 3.6f * battery, false, style = s)
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) { Text(battery.toString(), fontSize = 20.sp, lineHeight = 22.sp); Text(if (charging) "lädt" else "Akku", fontSize = 11.sp, lineHeight = 12.sp, color = Soft) }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) { Text(battery.toString(), fontSize = 20.sp, lineHeight = 22.sp); Text(if (charging) tr("lädt", "charging") else tr("Akku", "Battery"), fontSize = 11.sp, lineHeight = 12.sp, color = Soft) }
         }
         if (d.lockWeather && m.place != null) Column(Modifier.height(78.dp).widthIn(min = 92.dp).card(24.dp).padding(16.dp, 8.dp), Arrangement.Center) {
             Text(m.temperature?.let { "$it°" } ?: "–", fontSize = 25.sp, lineHeight = 29.sp, fontWeight = FontWeight.Light); Text(m.weatherText, fontSize = 13.sp, color = Soft, maxLines = 1)
@@ -234,4 +233,4 @@ fun LockCards(m: Model, battery: Int, charging: Boolean, now: Long, modifier: Mo
     }
 }
 
-fun eventTime(c: Context, e: Event, now: Long): String = (if (DateFormat.format("yyyyD", e.begin) == DateFormat.format("yyyyD", now)) "" else java.text.SimpleDateFormat("EE ", Locale.GERMANY).format(Date(e.begin))) + DateFormat.getTimeFormat(c).format(Date(e.begin))
+fun eventTime(c: Context, e: Event, now: Long): String = (if (DateFormat.format("yyyyD", e.begin) == DateFormat.format("yyyyD", now)) "" else java.text.SimpleDateFormat("EE ", Sprache.ort).format(Date(e.begin))) + DateFormat.getTimeFormat(c).format(Date(e.begin))

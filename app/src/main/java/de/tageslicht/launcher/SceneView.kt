@@ -569,7 +569,7 @@ class SceneView(context: Context) : View(context) {
     companion object {
         private val loader = Executors.newSingleThreadExecutor()
         private val main = android.os.Handler(android.os.Looper.getMainLooper())
-        val KINDS = listOf("stadt" to "Stadt", "berge" to "Berge", "meer" to "Meer", "nordlicht" to "Nordlicht", "weltall" to "Weltall", "verlauf" to "Eigener Verlauf", "fotos" to "Eigene Fotos")
+        val KINDS get() = listOf("stadt" to tr("Stadt", "City"), "berge" to tr("Berge", "Mountains"), "meer" to tr("Meer", "Sea"), "nordlicht" to tr("Nordlicht", "Northern lights"), "weltall" to tr("Weltall", "Space"), "verlauf" to tr("Eigener Verlauf", "Custom gradient"), "fotos" to tr("Eigene Fotos", "Own photos"))
         const val LAYER_H = 270f
         private const val ROWS = 80
         fun k(h: Float, a: Long, b: Long, c: Long) = h to intArrayOf(a.toInt(), b.toInt(), c.toInt())

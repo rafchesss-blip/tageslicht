@@ -7,7 +7,7 @@ class FreeTime(val from: String, val to: String, val name: String)
 
 /** Schule, Zuhause und Schlafen: jeder Modus hat eigene Apps auf dem Homescreen und eigene Hintergründe. */
 object Modes {
-    val ALL = listOf("normal" to "Normal", "schule" to "Schule", "zuhause" to "Zuhause", "schlafen" to "Schlafen")
+    val ALL get() = listOf("normal" to "Normal", "schule" to tr("Schule", "School"), "zuhause" to tr("Zuhause", "Home"), "schlafen" to tr("Schlafen", "Sleep"))
     val SCENE = mapOf("schule" to "berge", "zuhause" to "meer", "schlafen" to "nordlicht")
     val LANDS = listOf("BW" to "Baden-Württemberg", "BY" to "Bayern", "BE" to "Berlin", "BB" to "Brandenburg", "HB" to "Bremen", "HH" to "Hamburg", "HE" to "Hessen", "MV" to "Mecklenburg-Vorpommern", "NI" to "Niedersachsen", "NW" to "Nordrhein-Westfalen", "RP" to "Rheinland-Pfalz", "SL" to "Saarland", "SN" to "Sachsen", "ST" to "Sachsen-Anhalt", "SH" to "Schleswig-Holstein", "TH" to "Thüringen")
     private val TIMES = mapOf("schule" to (480 to 780), "zuhause" to (840 to 1260), "schlafen" to (1320 to 420))

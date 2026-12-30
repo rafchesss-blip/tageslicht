@@ -161,20 +161,20 @@ fun WidgetPage(a: MainActivity, onAdd: () -> Unit) {
             }) {
                 if (m.widgets.isEmpty()) Column(Modifier.align(Alignment.Center).padding(horizontal = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Image(Glyphs.plus, null, Modifier.size(34.dp).graphicsLayer { alpha = .8f })
-                    Text("Gedrückt halten, um ein Widget hinzuzufügen", Modifier.padding(top = 10.dp), fontSize = 16.sp, textAlign = TextAlign.Center, style = TextStyle(shadow = Shade))
+                    Text(tr("Gedrückt halten, um ein Widget hinzuzufügen", "Hold to add a widget"), Modifier.padding(top = 10.dp), fontSize = 16.sp, textAlign = TextAlign.Center, style = TextStyle(shadow = Shade))
                 }
                 for (w in shown) key(w.id) {
                     val on = picked == w.id
                     Box(Modifier.zIndex(if (on) 1f else 0f).offset((SIDE + w.x).dp, (TOP + w.y).dp).size(w.w.dp, w.h.dp)) {
                         val info = remember(w.id) { a.widgetManager.getAppWidgetInfo(w.id) }
                         val kept = m.widgets.find { it.id == w.id } ?: w
-                        if (info == null) Box(Modifier.fillMaxSize().card(24.dp).combinedClickable(onLongClick = { a.widgetEdit = w.id }) { a.widgetEdit = w.id }, Alignment.Center) { Text("Nicht mehr verfügbar", fontSize = 14.sp) }
+                        if (info == null) Box(Modifier.fillMaxSize().card(24.dp).combinedClickable(onLongClick = { a.widgetEdit = w.id }) { a.widgetEdit = w.id }, Alignment.Center) { Text(tr("Nicht mehr verfügbar", "No longer available"), fontSize = 14.sp) }
                         else AndroidView({ c -> HoldFrame(c).apply { addView(a.widgetHost.createView(c.applicationContext, w.id, info).apply { setPadding(0, 0, 0, 0) }, FrameLayout.LayoutParams(-1, -1)) } }, Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)), update = { f ->
                             f.onHold = { begin(w.id) }; f.onMove = { x, y -> pull(x, y, 0, 0) }; f.onDrop = { drop() }
                             @Suppress("DEPRECATION") (f.getChildAt(0) as? android.appwidget.AppWidgetHostView)?.updateAppWidgetSize(null, kept.w.toInt(), kept.h.toInt(), kept.w.toInt(), kept.h.toInt())
                         })
                         // Beim Bearbeiten nimmt diese Schicht die Finger an, nicht das Widget.
-                        if (picked != -1) Box(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(Color.White.copy(if (on) .06f else 0f)).pointerInput(w.id) { detectTapGestures { a.widgetEdit = w.id } }.pull({ begin(w.id) }, { x, y -> pull(x, y, 0, 0) }, { drop() }).semantics { contentDescription = "Widget verschieben" })
+                        if (picked != -1) Box(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(Color.White.copy(if (on) .06f else 0f)).pointerInput(w.id) { detectTapGestures { a.widgetEdit = w.id } }.pull({ begin(w.id) }, { x, y -> pull(x, y, 0, 0) }, { drop() }).semantics { contentDescription = tr("Widget verschieben", "Move widget") })
                     }
                 }
                 shown.find { it.id == picked }?.let { w -> key(w.id) { Frame(w, { begin(w.id) }, ::pull, ::drop) } }
@@ -184,9 +184,9 @@ fun WidgetPage(a: MainActivity, onAdd: () -> Unit) {
         val low = shown.find { it.id == picked }?.let { it.y + it.h / 2 - scroll.value / dens > seen / 2 } ?: false
         AnimatedVisibility(picked != -1, Modifier.align(if (low) Alignment.TopCenter else Alignment.BottomCenter).padding(vertical = 10.dp)) {
             Row(Modifier.card(30.dp, solid = true).padding(horizontal = 10.dp, vertical = 6.dp), Arrangement.spacedBy(6.dp)) {
-                Tool(Glyphs.trash, "Entfernen") { val id = a.widgetEdit; a.widgetEdit = -1; if (id != -1) a.removeWidget(id) }
-                Tool(Glyphs.plus, "Hinzufügen") { a.widgetEdit = -1; onAdd() }
-                Tool(Glyphs.check, "Fertig") { a.widgetEdit = -1 }
+                Tool(Glyphs.trash, tr("Entfernen", "Remove")) { val id = a.widgetEdit; a.widgetEdit = -1; if (id != -1) a.removeWidget(id) }
+                Tool(Glyphs.plus, tr("Hinzufügen", "Add")) { a.widgetEdit = -1; onAdd() }
+                Tool(Glyphs.check, tr("Fertig", "Done")) { a.widgetEdit = -1 }
             }
         }
     }
@@ -211,7 +211,7 @@ private fun Frame(w: WidgetItem, begin: () -> Unit, move: (Float, Float, Int, In
         Box(Modifier.fillMaxSize().border(2.dp, tint, RoundedCornerShape(24.dp)))
         for (hy in -1..1) for (hx in -1..1) {
             if (hx == 0 && hy == 0 || hx == 0 && w.w < 110 || hy == 0 && w.h < 110) continue
-            Box(Modifier.offset((w.w * (hx + 1) / 2 - 20).dp, (w.h * (hy + 1) / 2 - 20).dp).size(40.dp).pull(begin, { x, y -> move(x, y, hx, hy) }, end).semantics { contentDescription = "Größe ändern" }, Alignment.Center) {
+            Box(Modifier.offset((w.w * (hx + 1) / 2 - 20).dp, (w.h * (hy + 1) / 2 - 20).dp).size(40.dp).pull(begin, { x, y -> move(x, y, hx, hy) }, end).semantics { contentDescription = tr("Größe ändern", "Resize") }, Alignment.Center) {
                 Box((if (hx == 0) Modifier.size(26.dp, 8.dp) else if (hy == 0) Modifier.size(8.dp, 26.dp) else Modifier.size(16.dp)).clip(CircleShape).background(Color.White).border(2.dp, tint, CircleShape))
             }
         }
@@ -236,10 +236,10 @@ fun ColumnScope.WidgetPicker(a: MainActivity, close: () -> Unit) {
     val list = if (q.isEmpty()) all else all.filter { s -> s.name.contains(q, true) || s.items.any { it.first.contains(q, true) } }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Widgets", Modifier.weight(1f), fontSize = 30.sp, fontWeight = FontWeight.Light)
-        GlyphButton(Glyphs.close, "Schließen", 24.dp, onClick = close)
+        GlyphButton(Glyphs.close, tr("Schließen", "Close"), 24.dp, onClick = close)
     }
     BasicTextField(query, { query = it }, Modifier.fillMaxWidth().padding(vertical = 12.dp).card(22.dp).padding(18.dp, 14.dp), singleLine = true, textStyle = TextStyle(Color.White, 17.sp), cursorBrush = SolidColor(Color(a.model.design.tint)),
-        decorationBox = { inner -> if (query.isEmpty()) Text("Widget oder App suchen", color = Soft, fontSize = 17.sp); inner() })
+        decorationBox = { inner -> if (query.isEmpty()) Text(tr("Widget oder App suchen", "Search widget or app"), color = Soft, fontSize = 17.sp); inner() })
     LazyColumn(Modifier.weight(1f).imePadding(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
         items(list, { it.pkg }) { s ->
             val wide = open == s.pkg || q.isNotEmpty() && list.size <= 3
@@ -258,7 +258,7 @@ fun ColumnScope.WidgetPicker(a: MainActivity, close: () -> Unit) {
                 }
             }
         }
-        if (list.isEmpty()) item { Text("Nichts gefunden", Modifier.fillMaxWidth().padding(top = 30.dp), color = Soft, textAlign = TextAlign.Center) }
+        if (list.isEmpty()) item { Text(tr("Nichts gefunden", "Nothing found"), Modifier.fillMaxWidth().padding(top = 30.dp), color = Soft, textAlign = TextAlign.Center) }
     }
 }
 

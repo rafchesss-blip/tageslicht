@@ -38,7 +38,8 @@ class VolumeView(context: Context) : View(context) {
     /** Feste Höhe für die Vorschau in den Einstellungen. */
     var preview = false
 
-    init { alpha = 0f; visibility = GONE; contentDescription = "Lautstärke" }
+    init { alpha = 0f; visibility = GONE }
+    override fun getContentDescription() = tr("Lautstärke", "Volume")
 
     private val stream get() = if (audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
     override fun onDetachedFromWindow() { AudioWave.stop(this); super.onDetachedFromWindow() }
