@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** Wo ein Symbol lange gedrückt wurde. slot ist gesetzt, wenn es auf dem Homescreen liegt. */
-class MenuTarget(val app: App, val bounds: Rect, val slot: Int?)
+class MenuTarget(val app: App, val bounds: Rect, val slot: Int?, val folder: String? = null)
 
 @Composable
 fun AppMenu(a: MainActivity, t: MenuTarget, onSwap: (Int) -> Unit, close: () -> Unit) {
@@ -45,8 +45,10 @@ fun AppMenu(a: MainActivity, t: MenuTarget, onSwap: (Int) -> Unit, close: () -> 
             if (shortcuts.isNotEmpty()) Divide()
             if (t.slot != null) {
                 Entry(tr("Andere App hier", "Other app here"), Glyphs.swap) { close(); onSwap(t.slot) }
+                Entry(tr("Ordner daraus machen", "Turn into a folder"), Glyphs.folder) { close(); a.folder = m.makeFolder(t.slot, app).id; a.folderPick = true }
                 Entry(tr("Vom Homescreen nehmen", "Remove from home screen"), Glyphs.minus) { close(); m.setSlot(t.slot, null) }
-            } else if (app.key !in m.slots && app.key !in m.hidden) Entry(tr("Auf den Homescreen", "Add to home screen"), Glyphs.home) { close(); m.addToHome(app) }
+            } else if (t.folder != null) Entry(tr("Aus dem Ordner nehmen", "Remove from folder"), Glyphs.minus) { close(); m.folders.find { it.id == t.folder }?.let { m.changeFolder(it.copy(apps = it.apps - app.key)) } }
+            else if (app.key !in m.slots && app.key !in m.hidden) Entry(tr("Auf den Homescreen", "Add to home screen"), Glyphs.home) { close(); m.addToHome(app) }
             if (app.key in m.hidden) Entry(tr("Wieder zeigen", "Show again"), Glyphs.show) { close(); m.setHidden(app, false) } else Entry(tr("Verstecken", "Hide"), Glyphs.hide) { close(); m.setHidden(app, true) }
             Divide()
             Entry(tr("App-Info", "App info"), Glyphs.info) { close(); m.info(app) }

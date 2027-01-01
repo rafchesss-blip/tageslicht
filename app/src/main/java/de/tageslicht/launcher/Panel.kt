@@ -322,7 +322,12 @@ private fun PanelBody(a: PanelHost) {
 }
 
 /** Ein Schalter. mark zeigt vorher, was passiert: ein Pfeil öffnet Android, ein Schloss braucht einmal eine Erlaubnis. */
-class Tile(val key: String, val name: String, val icon: ImageVector, val on: Boolean = false, val mark: ImageVector? = null, val app: App? = null, val act: () -> Unit)
+class Tile(val key: String, val name: String, val icon: ImageVector, val on: Boolean = false, val mark: ImageVector? = null, val app: App? = null, val act: () -> Unit) {
+    /** Eigenes Bild, zum Beispiel eines Kurzbefehls. */
+    var pic: androidx.compose.ui.graphics.ImageBitmap? = null
+    val image get() = app?.icon ?: pic
+    fun marked(m: ImageVector) = Tile(key, name, icon, false, m, app, act).also { it.pic = pic }
+}
 
 /** Acht Schalter je Seite, zur Seite wischen zeigt die nächsten. Gedrückt halten öffnet das große Menü. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -353,16 +358,16 @@ private fun TileEditor(a: PanelHost, now: List<Tile>, done: () -> Unit) {
 }
 
 @Composable
-private fun Grid(l: List<Tile>, mark: ImageVector, onTile: (Tile) -> Unit) {
+fun Grid(l: List<Tile>, mark: ImageVector, onTile: (Tile) -> Unit) {
     for (row in l.chunked(4)) Row(Modifier.fillMaxWidth().padding(top = 14.dp)) {
-        for (t in row) key(t.key) { TileView(Tile(t.key, t.name, t.icon, false, mark, t.app, t.act), Modifier.weight(1f), { 1f }, false, {}) { onTile(t) } }
+        for (t in row) key(t.key) { TileView(t.marked(mark), Modifier.weight(1f), { 1f }, false, {}) { onTile(t) } }
         repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
     }
 }
 
 /** Vier Spalten, in denen sich die Schalter mit dem Finger umsortieren lassen. */
 @Composable
-private fun SortGrid(tiles: List<Tile>, buzz: () -> Unit, onRemove: (Tile) -> Unit, onOrder: (List<String>) -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+fun SortGrid(tiles: List<Tile>, buzz: () -> Unit, onRemove: (Tile) -> Unit, onOrder: (List<String>) -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 14.dp)) {
     val high = 102.dp; val cell = maxWidth / 4
     val keys = tiles.map { it.key }
     val order = remember(keys) { mutableStateOf(keys) }
@@ -386,7 +391,7 @@ private fun SortGrid(tiles: List<Tile>, buzz: () -> Unit, onRemove: (Tile) -> Un
                         val next = (row * 4 + col).coerceAtMost(order.value.size - 1)
                         if (next != order.value.indexOf(t.key)) { order.value = order.value.toMutableList().apply { remove(t.key); add(next, t.key) }; buzz() }
                     }
-                }) { TileView(Tile(t.key, t.name, t.icon, false, Glyphs.minus, t.app, t.act), Modifier.fillMaxWidth(), { 1f }, false, {}, false) {} }
+                }) { TileView(t.marked(Glyphs.minus), Modifier.fillMaxWidth(), { 1f }, false, {}, false) {} }
         }
     }
 }
@@ -404,7 +409,7 @@ private fun TileView(t: Tile, modifier: Modifier, grow: () -> Float, busy: Boole
     Column(modifier.graphicsLayer { val k = s * (.7f + .3f * grow()); scaleX = k; scaleY = k }.semantics(true) { selected = t.on }.then(if (touch) Modifier.combinedClickable(press, null, onLongClick = onLong, onClick = onClick) else Modifier), horizontalAlignment = Alignment.CenterHorizontally) {
         // Eingeschaltet geht hinter dem Zeichen die Sonne auf.
         Box { Box(Modifier.size(62.dp).card(31.dp).drawBehind { if (lit > .01f) drawCircle(Brush.radialGradient(listOf(mixed(d.tint, -1, .35f), Color(d.tint)), Offset(size.width / 2, size.height * .4f)), size.width / 2 * lit.coerceIn(0f, 1.1f), Offset(size.width / 2, size.height * (1.3f - .8f * lit))) }, Alignment.Center) {
-            if (t.app != null) Image(t.app.icon, null, Modifier.size(40.dp)) else Image(t.icon, null, Modifier.size(25.dp), colorFilter = ColorFilter.tint(if (t.on && android.graphics.Color.luminance(d.tint) > .3f) Color(0xFF1B1E2B) else Color.White))
+            val image = t.image; if (image != null) Image(image, null, Modifier.size(40.dp)) else Image(t.icon, null, Modifier.size(25.dp), colorFilter = ColorFilter.tint(if (t.on && android.graphics.Color.luminance(d.tint) > .3f) Color(0xFF1B1E2B) else Color.White))
         }
             if (turn != null) Canvas(Modifier.matchParentSize()) { drawArc(Color.White, turn.value, 100f, false, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round)) }
             if (t.mark != null) Box(Modifier.align(Alignment.TopEnd).size(20.dp).clip(CircleShape).background(Color(0xFF2A3154)).border(1.dp, Color.White.copy(.35f), CircleShape), Alignment.Center) { Image(t.mark, null, Modifier.size(12.dp)) }

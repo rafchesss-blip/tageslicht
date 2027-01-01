@@ -41,6 +41,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
@@ -48,6 +50,22 @@ class MainActivity : ComponentActivity() {
     lateinit var volume: VolumeView
     /** Offenes Kontextmenü einer App. */
     var menu by mutableStateOf<MenuTarget?>(null)
+    /** Kennung des offenen Ordners, und ob gerade Apps dafür ausgesucht werden. */
+    var folder by mutableStateOf<String?>(null)
+    var folderPick by mutableStateOf(false)
+    /** Seite der Gestaltung, die von der Insel aus aufgehen soll. */
+    var openTab by mutableStateOf<Int?>(null)
+    /** Geladene Datei, die noch auf ein Ja wartet: woher und was drin ist. */
+    var incoming by mutableStateOf<Pair<Uri, String>?>(null)
+    private val saveFile = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { if (it != null) model.backup(it) }
+    private val loadFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) lifecycleScope.launch { val what = model.peek(u); if (what == null) model.toast(tr("Diese Datei passt nicht zu Tageslicht", "This file does not fit Tageslicht")) else incoming = u to what } }
+    fun saveAll() { runCatching { saveFile.launch("Tageslicht-" + Modes.day(java.util.Calendar.getInstance()) + ".zip") }.onFailure { model.toast(tr("Keine passende App gefunden", "No matching app found")) } }
+    fun loadAll() { runCatching { loadFile.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed")) }.onFailure { model.toast(tr("Keine passende App gefunden", "No matching app found")) } }
+    fun shareLook() {
+        val f = model.lookFile() ?: return
+        val u = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.teilen", f)
+        open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply { clipData = android.content.ClipData.newRawUri("", u) }, null))
+    }
     /** Zählt hoch, damit Seiten nach der Rückkehr aus Android ihre Berechtigungen neu prüfen. */
     var checks by mutableIntStateOf(0); private set
     private var photosForLock = false
@@ -79,7 +97,9 @@ class MainActivity : ComponentActivity() {
         setContent { LauncherUi(this) }
         volume = VolumeView(this)
         placeVolume()
+        if (savedInstanceState == null) openTab = intent.tab()
     }
+    private fun Intent.tab() = if (hasExtra("gestalten")) getIntExtra("gestalten", 0).coerceIn(0, 7) else null
 
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putInt("pending", pendingWidget) }
     override fun onStart() {
@@ -104,7 +124,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() { city.running = false; super.onPause() }
     override fun onStop() { unregisterReceiver(clock); runCatching { widgetHost.stopListening() }; secretOpen = false; super.onStop() }
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); secretOpen = false; menu = null; homePresses++; VolumeKeys.live?.closePanel() }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); secretOpen = false; menu = null; folder = null; folderPick = false; openTab = intent.tab(); homePresses++; VolumeKeys.live?.closePanel() }
 
     fun placeVolume() {
         val d = resources.displayMetrics.density
@@ -229,6 +249,14 @@ class MainActivity : ComponentActivity() {
 
     fun askSound() = ask(Manifest.permission.RECORD_AUDIO, SOUND)
 
+    fun askContacts() = ask(Manifest.permission.READ_CONTACTS, CONTACTS)
+    /** Sperrt wie die Einschalttaste, Fingerabdruck geht danach noch. */
+    fun lockNow() {
+        val s = VolumeKeys.live
+        if (s == null) model.toast(tr("Zum Sperren muss die Bedienungshilfe an sein", "Locking needs the accessibility service to be on"))
+        else { model.buzz(); s.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) }
+    }
+
     private val asked = mutableSetOf<String>()
     private fun ask(permission: String, code: Int) {
         // Nach zweimaligem Ablehnen fragt Android nicht mehr, dann bleibt nur die App-Info.
@@ -254,5 +282,5 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("WrongConstant", "PrivateApi")
     fun openNotifications() { runCatching { Class.forName("android.app.StatusBarManager").getMethod("expandNotificationsPanel").invoke(getSystemService("statusbar")) } }
 
-    private companion object { const val BIND = 1; const val CONFIGURE = 2; const val CALENDAR = 3; const val ROLE = 4; const val SOUND = 5 }
+    private companion object { const val BIND = 1; const val CONFIGURE = 2; const val CALENDAR = 3; const val ROLE = 4; const val SOUND = 5; const val CONTACTS = 6 }
 }

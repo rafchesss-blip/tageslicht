@@ -93,9 +93,11 @@ fun LauncherUi(a: MainActivity) {
     var widgetPicker by remember { mutableStateOf(false) }
     var placeDialog by remember { mutableStateOf(false) }
     val now = a.now
-    val covered by remember { derivedStateOf { drawer.p > .5f || settings || widgetPicker || a.secretOpen || !m.setupDone } }
+    val covered by remember { derivedStateOf { drawer.p > .5f || settings || widgetPicker || a.folderPick || a.secretOpen || !m.setupDone } }
 
-    LaunchedEffect(a.homePresses) { if (a.homePresses > 0) { a.menu = null; drawer.go(false); settings = false; widgetPicker = false; a.widgetEdit = -1; placeDialog = false; pager.animateScrollToPage(0) } }
+    LaunchedEffect(a.homePresses) { if (a.homePresses > 0) { a.menu = null; drawer.go(false); settings = a.openTab != null; widgetPicker = false; a.widgetEdit = -1; placeDialog = false; pager.animateScrollToPage(0) } }
+    LaunchedEffect(a.openTab) { if (a.openTab != null) settings = true }
+    LaunchedEffect(settings) { if (!settings) a.openTab = null }
     LaunchedEffect(Unit) { snapshotFlow { pager.currentPage + pager.currentPageOffsetFraction }.collect { a.city.parallax = it } }
     LaunchedEffect(m.lat, m.lon) { a.city.lat = m.lat; a.city.lon = m.lon; a.city.placeChanged() }
     LaunchedEffect(Unit) { snapshotFlow { m.sky }.collect { a.city.weather = it } }
@@ -103,16 +105,18 @@ fun LauncherUi(a: MainActivity) {
     LaunchedEffect(m.saving) { a.applySaving() }
     LaunchedEffect(m.design.home.id, m.turn, now) { a.city.backdrop = m.design.home; a.city.turn = m.photoTurn(m.design.home) }
     LaunchedEffect(m.design.volumeLeft, m.design.volume, m.design.look, m.design.tint) { a.placeVolume() }
-    val blur by animateDpAsState(if (a.menu != null) 22.dp else 0.dp, label = "")
-    LaunchedEffect(covered, a.menu != null) {
-        if (Build.VERSION.SDK_INT >= 31) a.city.setRenderEffect(if (covered || a.menu != null) RenderEffect.createBlurEffect(40f, 40f, Shader.TileMode.CLAMP) else null)
+    val blur by animateDpAsState(if (a.menu != null || a.folder != null) 22.dp else 0.dp, label = "")
+    LaunchedEffect(covered, a.menu != null || a.folder != null) {
+        if (Build.VERSION.SDK_INT >= 31) a.city.setRenderEffect(if (covered || a.menu != null || a.folder != null) RenderEffect.createBlurEffect(40f, 40f, Shader.TileMode.CLAMP) else null)
     }
     LaunchedEffect(Unit) { snapshotFlow { drawer.p == 0f }.collect { if (it) pickSlot = null } }
     // Liegt etwas vor der Stadt, steht sie still.
-    LaunchedEffect(Unit) { snapshotFlow { covered || a.menu != null || VolumeKeys.panelOpen }.collect { a.city.calm = it } }
+    LaunchedEffect(Unit) { snapshotFlow { covered || a.menu != null || a.folder != null || VolumeKeys.panelOpen }.collect { a.city.calm = it } }
     // Zurück verlässt einen Launcher nie, es schließt nur, was offen ist.
     BackHandler { when {
         a.menu != null -> a.menu = null
+        a.folderPick -> a.folderPick = false
+        a.folder != null -> a.folder = null
         a.secretOpen -> a.secretOpen = false
         widgetPicker -> widgetPicker = false
         a.widgetEdit != -1 -> a.widgetEdit = -1
@@ -137,7 +141,7 @@ fun LauncherUi(a: MainActivity) {
                 drawer.height = constraints.maxHeight.toFloat()
                 val full = maxHeight
                 AndroidView({ a.city }, Modifier.fillMaxSize())
-                Box(Modifier.fillMaxSize().blur(blur).graphicsLayer { alpha = if (settings || widgetPicker || a.secretOpen || !m.setupDone) 0f else (1 - drawer.p * 2).coerceIn(0f, 1f) }) {
+                Box(Modifier.fillMaxSize().blur(blur).graphicsLayer { alpha = if (settings || widgetPicker || a.folderPick || a.secretOpen || !m.setupDone) 0f else (1 - drawer.p * 2).coerceIn(0f, 1f) }) {
                     HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, userScrollEnabled = !covered && a.widgetEdit == -1) { page ->
                         if (page == 0) HomePage(a, now, Modifier.swipe(), { placeDialog = true }, { settings = true }) { pickSlot = it; drawer.go(true) }
                         else WidgetPage(a) { widgetPicker = true }
@@ -155,13 +159,19 @@ fun LauncherUi(a: MainActivity) {
                 Sheet(a.secretOpen) { SecretSheet(a) }
                 Sheet(settings && m.setupDone) { Customize(a, { placeDialog = true }) { settings = false } }
                 Sheet(widgetPicker) { WidgetPicker(a) { widgetPicker = false } }
+                val folder = m.folders.find { it.id == a.folder }
+                if (folder != null && !a.folderPick) FolderView(a, folder, { a.folderPick = true }) { a.folder = null }
+                Sheet(a.folderPick && folder != null) { if (folder != null) FolderPicker(m, folder) { a.folderPick = false } }
+                a.incoming?.let { (uri, what) -> AlertDialog({ a.incoming = null }, title = { Text(if (what == "look") tr("Diesen Look laden?", "Load this look?") else tr("Sicherung laden?", "Load backup?")) },
+                    text = { Text(if (what == "look") tr("Farben, Symbole, Uhr und Hintergründe ändern sich. Deine Apps und Fotos bleiben.", "Colors, icons, clock and backgrounds change. Your apps and photos stay.") else tr("Sie ersetzt deine ganze Gestaltung mit Apps, Ordnern, Modi und Stundenplan. Danach kannst du es unter „Allgemein“ einmal rückgängig machen.", "It replaces your whole setup with apps, folders, modes and timetable. You can undo this once under “General”.")) },
+                    confirmButton = { TextButton({ m.restore(uri); a.incoming = null }) { Text(tr("Laden", "Load")) } }, dismissButton = { TextButton({ a.incoming = null }) { Text(tr("Abbrechen", "Cancel")) } }) }
                 a.menu?.let { t -> AppMenu(a, t, { pickSlot = it; drawer.go(true) }) { a.menu = null } }
                 if (placeDialog) PlaceDialog(m) { placeDialog = false }
                 Sheet(!m.setupDone) { Setup(a) { m.changeSetup(true) } }
                 if (m.setupDone && !m.hintSeen) AlertDialog(
                     onDismissRequest = { m.closeHint() },
                     title = { Text(tr("Willkommen in der Stadt", "Welcome to the city")) },
-                    text = { Text(tr("Nach oben wischen: alle Apps\nZur Seite wischen: Widgets, dort gedrückt halten fügt welche hinzu\nApp gedrückt halten: verstecken und mehr\nFreie Fläche gedrückt halten: alles gestalten\n\nSonne, Mond oder die Uhr gedrückt halten öffnet deine versteckten Apps. Merk dir das gut, es steht sonst nirgends.", "Swipe up: all apps\nSwipe sideways: widgets, hold there to add some\nHold an app: hide and more\nHold an empty spot: customize everything\n\nHolding the sun, the moon or the clock opens your hidden apps. Remember this well, it is not written anywhere else.")) },
+                    text = { Text(tr("Nach oben wischen: alle Apps\nZur Seite wischen: Widgets, dort gedrückt halten fügt welche hinzu\nApp gedrückt halten: Ordner, verstecken und mehr\nDoppelt tippen: sperren\nFreie Fläche gedrückt halten: alles gestalten\n\nSonne, Mond oder die Uhr gedrückt halten öffnet deine versteckten Apps. Merk dir das gut, es steht sonst nirgends.", "Swipe up: all apps\nSwipe sideways: widgets, hold there to add some\nHold an app: folder, hide and more\nDouble tap: lock\nHold an empty spot: customize everything\n\nHolding the sun, the moon or the clock opens your hidden apps. Remember this well, it is not written anywhere else.")) },
                     confirmButton = { TextButton({ m.closeHint() }) { Text(tr("Verstanden", "Got it")) } })
             }
         }
@@ -174,20 +184,28 @@ private fun HomePage(a: MainActivity, now: Long, swipe: Modifier, onPlace: () ->
     var ring by remember { mutableStateOf<Offset?>(null) }
     val fill = remember { Animatable(0f) }
     LaunchedEffect(ring) { fill.snapTo(0f); if (ring != null) fill.animateTo(1f, tween(1000, easing = LinearEasing)) }
+    val tapLock by rememberUpdatedState(m.design.tapLock)
     Box(Modifier.fillMaxSize().then(swipe).pointerInput(Unit) {
+        var tapAt = 0L; var tapPos = Offset.Zero
         awaitEachGesture {
             val down = awaitFirstDown()
             val c = a.city.bodyCenter().let { Offset(it.x, it.y) }
             val onBody = a.city.backdrop.hasBody && (down.position - c).getDistance() < 52.dp.toPx()
             if (onBody) ring = c
+            var tap: Long? = null
             val ended = withTimeoutOrNull(if (onBody) 1000L else 600L) {
                 while (true) {
                     val e = awaitPointerEvent()
+                    e.changes.singleOrNull()?.let { if (!it.pressed && !it.isConsumed && (it.position - down.position).getDistance() <= viewConfiguration.touchSlop) tap = it.uptimeMillis }
                     if (e.changes.any { !it.pressed || it.isConsumed || (it.position - down.position).getDistance() > viewConfiguration.touchSlop }) break
                 }
                 true
             }
             ring = null
+            val t = tap
+            if (t == null || !tapLock) tapAt = 0
+            else if (down.uptimeMillis - tapAt < viewConfiguration.doubleTapTimeoutMillis && (down.position - tapPos).getDistance() < 60.dp.toPx()) { tapAt = 0; a.lockNow() }
+            else { tapAt = t; tapPos = down.position }
             if (ended == null) if (onBody) a.unlockSecret() else onSettings()
         }
     }) {
@@ -238,10 +256,26 @@ private fun SlotRow(a: MainActivity, range: IntRange, onPick: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         for (i in range) Box(Modifier.weight(1f), Alignment.TopCenter) {
             val app = m.slotApp(i)
+            val folder = m.slotFolder(i)
             if (app != null) AppIcon(a, app, i) { m.launch(app) }
+            else if (folder != null) FolderIcon(a, folder, i)
             else if (m.apps.isNotEmpty()) Box(Modifier.size(m.design.iconSize.dp).clip(RoundedCornerShape(19.dp)).background(Color(0x14FFFFFF)).clickable { onPick(i) }.semantics { contentDescription = tr("App hinzufügen", "Add app") }, Alignment.Center) { Text("+", color = Color.White.copy(.6f), fontSize = 24.sp) }
         }
     }
+}
+
+/** Antippen öffnet den Ordner, gedrückt halten löst ihn auf. */
+@Composable
+private fun FolderIcon(a: MainActivity, f: Folder, slot: Int) {
+    val d = LocalDesign.current
+    val haptic = LocalHapticFeedback.current
+    var ask by remember { mutableStateOf(false) }
+    Column(Modifier.widthIn(min = 48.dp, max = 84.dp).heightIn(min = 48.dp).combinedClickable(onLongClickLabel = tr("Ordner auflösen", "Ungroup folder"), onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); ask = true }) { a.folder = f.id }, Arrangement.Center, Alignment.CenterHorizontally) {
+        FolderFace(a.model, f)
+        if (d.labels && d.look != "text") Text(f.name, Modifier.padding(top = 4.dp), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = TextStyle(shadow = Shade))
+    }
+    if (ask) AlertDialog({ ask = false }, title = { Text(f.name) }, text = { Text(tr("Ordner auflösen? Seine Apps kommen auf freie Plätze, der Rest bleibt in der App-Liste.", "Ungroup this folder? Its apps move to free spots, the rest stay in the app list.")) },
+        confirmButton = { TextButton({ ask = false; a.model.dissolve(slot) }) { Text(tr("Auflösen", "Ungroup")) } }, dismissButton = { TextButton({ ask = false }) { Text(tr("Abbrechen", "Cancel")) } })
 }
 
 /** Nur das Bild einer App im gewählten Look. */
@@ -253,12 +287,12 @@ fun AppFace(app: App, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun AppIcon(a: MainActivity, app: App, slot: Int? = null, onClick: () -> Unit) {
+fun AppIcon(a: MainActivity, app: App, slot: Int? = null, folder: String? = null, onClick: () -> Unit) {
     val d = LocalDesign.current
     val haptic = LocalHapticFeedback.current
     val place = remember { arrayOf(androidx.compose.ui.geometry.Rect.Zero) }
     val text = d.look == "text"
-    Column(Modifier.widthIn(min = if (text) 48.dp else 80.dp, max = if (text) 170.dp else 84.dp).heightIn(min = 48.dp).combinedClickable(onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); a.menu = MenuTarget(app, place[0], slot) }, onClick = onClick), Arrangement.Center, Alignment.CenterHorizontally) {
+    Column(Modifier.widthIn(min = if (text) 48.dp else 80.dp, max = if (text) 170.dp else 84.dp).heightIn(min = 48.dp).combinedClickable(onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); a.menu = MenuTarget(app, place[0], slot, folder) }, onClick = onClick), Arrangement.Center, Alignment.CenterHorizontally) {
         AppFace(app, Modifier.onGloballyPositioned { place[0] = it.boundsInRoot() })
         if (d.labels && !text) Text(app.label, Modifier.padding(top = 4.dp), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = TextStyle(shadow = Shade))
     }
@@ -287,7 +321,8 @@ private fun Drawer(a: MainActivity, s: DrawerState, pickSlot: Int?, modifier: Mo
         val shape = RoundedCornerShape(20.dp)
         BasicTextField(query, { query = it }, Modifier.fillMaxWidth().padding(vertical = 12.dp).clip(shape).background(Color(0x24FFFFFF)).border(1.dp, Rim, shape).padding(18.dp, 14.dp), singleLine = true,
             textStyle = TextStyle(Color.White, 18.sp), cursorBrush = SolidColor(Color(m.design.tint)), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { list.firstOrNull()?.let(::choose) }),
-            decorationBox = { inner -> if (query.isEmpty()) Text(tr("App suchen", "Search apps"), color = Color.White.copy(.6f), fontSize = 18.sp); inner() })
+            decorationBox = { inner -> if (query.isEmpty()) Text(if (pickSlot != null) tr("App suchen", "Search apps") else tr("Suchen oder rechnen", "Search or calculate"), color = Color.White.copy(.6f), fontSize = 18.sp); inner() })
+        if (pickSlot == null && query.isNotBlank()) SearchExtras(a, query)
         AppList(a, list, query.isNotBlank(), ::choose)
     }
 }

@@ -11,15 +11,24 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Was in der Szene los ist: Jahreszeit, Verkehr, Musik in den Fenstern und wie viel Akku noch Licht macht. */
-data class Life(val season: String = "", val alive: Boolean = false, val beat: Boolean = false, val power: Float = -1f) {
+data class Life(val season: String = "", val alive: Boolean = false, val beat: Boolean = false, val power: Float = -1f,
+    /** Alter der Stadt in Tagen, mit Bruchteilen, damit die Baustellen fließend wachsen. Nach einem Jahr ist sie fertig. */
+    val age: Float = 999f, val lights: List<Int> = emptyList(), val rare: Boolean = false, val bow: Boolean = false, val meteors: Boolean = false, val moment: String = "", val momentAt: Long = 0) {
+    val days get() = age.toInt()
     val snowy get() = season == "winter" || season == "silvester"
     val fireworks get() = season == "silvester"
     /** Ändert sich das, muss die Stadt neu gemalt werden. */
-    val paintKey get() = season + power
+    val paintKey get() = season + power + "/" + age.coerceAtMost(DONE.toFloat())
     /** Anteil der Fenster, die nachts leuchten. */
     val lit get() = if (power < 0) .55f else .03f + .67f * power
 
     companion object {
+        /** Was dazukommt, wenn die Stadt älter wird. */
+        const val PARK = 60; const val TOWER = 150; const val BRIDGE = 230; const val WHEEL = 300; const val DONE = 365
+        val STEPS get() = listOf(PARK to tr("der erste Baum im Park", "the first tree in the park"), TOWER to tr("der Fernsehturm", "the TV tower"), BRIDGE to tr("eine Brücke", "a bridge"), WHEEL to tr("ein Riesenrad", "a Ferris wheel"), DONE to tr("das letzte Hochhaus", "the last skyscraper"))
+        /** Nächte mit vielen Sternschnuppen: Quadrantiden, Lyriden, Aquariiden, Perseiden, Orioniden, Leoniden, Geminiden. */
+        private val SHOWERS = listOf(102..104, 420..423, 504..507, 809..814, 1019..1023, 1116..1118, 1211..1215)
+        fun meteors(now: Long): Boolean { val c = Calendar.getInstance().apply { timeInMillis = now }; val d = (c.get(Calendar.MONTH) + 1) * 100 + c.get(Calendar.DAY_OF_MONTH); return SHOWERS.any { d in it } }
         val PICKS get() = listOf("echt" to tr("Echt", "Real"), "aus" to tr("Aus", "Off"), "fruehling" to tr("Frühling", "Spring"), "sommer" to tr("Sommer", "Summer"), "herbst" to tr("Herbst", "Autumn"), "winter" to "Winter", "silvester" to tr("Silvester", "New Year's Eve"))
         fun season(pick: String, now: Long): String {
             if (pick == "aus") return ""
@@ -87,6 +96,61 @@ class LifePainter {
                 p.strokeWidth = .6f; c.drawLine(x - 3, y + 19, x - 3, y + 22, p); c.drawLine(x + 3, y + 19, x + 3, y + 22, p)
             }
         }
+    }
+
+    /** Der Regenbogen nach dem Regen, hinter den Häusern. */
+    fun rainbow(c: Canvas, shore: Float, strength: Float) {
+        p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.BUTT; p.strokeWidth = 5.4f
+        for ((i, col) in BOW.withIndex()) { val r = 236f - i * 5f; p.color = alpha(col, .34f * strength); box.set(215 - r, shore + 20 - r, 215 + r, shore + 20 + r); c.drawArc(box, 180f, 180f, false, p) }
+        p.style = Paint.Style.FILL
+    }
+
+    /** Sternschnuppen und ganz selten ein Ufo. Es zählt die echte Uhrzeit, damit nicht jedes Öffnen gleich beginnt. */
+    fun rare(c: Canvas, life: Life, night: Float, high: Float, shore: Float, clear: Boolean) {
+        val wall = System.currentTimeMillis(); val since = wall - life.momentAt
+        val show = if (since in 0..90_000) life.moment else ""
+        val sec = (wall % 86_400_000) / 1000f
+        if (show == "stern" || life.rare && clear && night > .6f) {
+            val span = if (show == "stern") 2.6f else if (life.meteors) 7f else 240f
+            val n = floor(sec / span); val s = (sec - n * span) / .9f
+            if (s < 1) {
+                val dir = if (hash(n + 3) > .5f) 1 else -1
+                val x = (if (dir > 0) 30f else 210f) + 150 * hash(n) + dir * s * 130; val y = high * (.08f + .2f * hash(n + 1)) + s * 58
+                val glow = sin(s * PI.toFloat())
+                p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND
+                for (i in 0 until 8) { val a = i * 7f; p.strokeWidth = 2.1f - i * .2f; p.color = alpha(Color.WHITE, glow * (1 - i / 8f)); c.drawLine(x - dir * a, y - a * .446f, x - dir * (a + 7), y - (a + 7) * .446f, p) }
+                p.style = Paint.Style.FILL; p.color = alpha(Color.WHITE, glow); c.drawCircle(x, y, 1.7f, p)
+            }
+        }
+        val slot = floor(sec / 300)
+        val u = if (show == "ufo") since % 13_000 / 1000f else if (life.rare && night > .5f && hash(slot + wall / 86_400_000 % 97 * 13) > .95f) sec - slot * 300 else 99f
+        if (u < 11f) {
+            val x = if (u < 3.5f) { val e = 1 - u / 3.5f; 195 - 240 * e * e } else if (u < 8) 195 + sin((u - 3.5f) * 1.4f) * 9 else 195 + sin(6.3f) * 9 + (u - 8) * (u - 8) * 70
+            val y = high * .47f + sin(u * 2.1f) * 4 - if (u > 8) (u - 8) * (u - 8) * 34 else 0f
+            val beam = (if (u < 4) 0f else if (u < 5) u - 4 else if (u < 7) 1f else 8 - u).coerceIn(0f, 1f)
+            p.style = Paint.Style.FILL
+            if (beam > 0) { p.color = alpha(0xFFB9FFD9.toInt(), .2f * beam); path.rewind(); path.moveTo(x - 7, y + 4); path.lineTo(x + 7, y + 4); path.lineTo(x + 32, shore - 40); path.lineTo(x - 32, shore - 40); path.close(); c.drawPath(path, p) }
+            p.color = 0xFF9FE8F2.toInt(); box.set(x - 8, y - 10, x + 8, y + 6); c.drawArc(box, 180f, 180f, true, p)
+            p.color = 0xFFB7BFCC.toInt(); box.set(x - 20, y - 4, x + 20, y + 5); c.drawOval(box, p)
+            p.color = 0xFF6C7486.toInt(); box.set(x - 13, y + 1, x + 13, y + 6); c.drawOval(box, p)
+            for (i in -2..2) { p.color = if ((floor(u * 5).toInt() + i).mod(3) == 0) 0xFFFFE27A.toInt() else 0xFFFF7A7A.toInt(); c.drawCircle(x + i * 7f, y + 1.2f, 1.4f, p) }
+        }
+    }
+
+    /** Das Riesenrad. Im Bau steht erst der Fuß, dann schließt sich der Ring, die Gondeln kommen zuletzt. */
+    fun wheel(c: Canvas, x: Float, t: Float, night: Float, shore: Float, done: Float = 1f) {
+        val r = 27f; val y = shore - 52; val dark = mix(0xFF35456B.toInt(), 0xFF11162C.toInt(), night)
+        p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND; p.color = dark
+        p.strokeWidth = 2.2f; c.drawLine(x, y, x - 14, shore - 5, p); c.drawLine(x, y, x + 14, shore - 5, p)
+        p.color = mix(0xFFE9EEF8.toInt(), 0xFF8FA0D8.toInt(), night); p.strokeWidth = 1.4f
+        if (done < 1) { val ring = ((done - .15f) / .55f).coerceIn(0f, 1f); box.set(x - r, y - r, x + r, y + r); c.drawArc(box, 90f, 360 * ring, false, p); p.strokeWidth = .6f; for (i in 0 until (ring * 10).toInt()) { val a = PI.toFloat() * (.5f + i / 5f); c.drawLine(x, y, x + cos(a) * r, y + sin(a) * r, p) }; p.style = Paint.Style.FILL
+            for (i in 0 until ((done - .7f) / .3f * 10).toInt()) { val a = PI.toFloat() * (.5f + i / 5f); p.color = COLORS[i % COLORS.size]; box.set(x + cos(a) * r - 2.6f, y + sin(a) * r, x + cos(a) * r + 2.6f, y + sin(a) * r + 4.6f); c.drawRoundRect(box, 1.4f, 1.4f, p) }; return }
+        c.drawCircle(x, y, r, p); p.strokeWidth = .6f
+        for (i in 0 until 10) { val a = t * .16f + i * PI.toFloat() / 5; c.drawLine(x, y, x + cos(a) * r, y + sin(a) * r, p) }
+        p.style = Paint.Style.FILL
+        for (i in 0 until 10) { val a = t * .16f + i * PI.toFloat() / 5; val gx = x + cos(a) * r; val gy = y + sin(a) * r; val col = COLORS[i % COLORS.size]
+            if (night > .2f) { p.color = alpha(col, .28f * night); c.drawCircle(gx, gy + 2, 5.5f, p) }
+            p.color = col; box.set(gx - 2.6f, gy, gx + 2.6f, gy + 4.6f); c.drawRoundRect(box, 1.4f, 1.4f, p) }
     }
 
     /** Die Hochbahn vor der Stadt. */
@@ -176,6 +240,7 @@ class LifePainter {
         const val SPARKS = 48; const val RISE = .95f; const val BURN = 2.1f
         val COLORS = longArrayOf(0xFFFFC95E, 0xFFFF6B7D, 0xFF6BD0FF, 0xFFB58CFF, 0xFF7DF0A8, 0xFFFF9AD5, 0xFFFFF1C9).map { it.toInt() }
         val GLOWS = COLORS.map { RadialGradient(0f, 0f, 1f, intArrayOf(SceneView.alpha(it, .6f), SceneView.alpha(it, .18f), SceneView.alpha(it, 0f)), floatArrayOf(0f, .4f, 1f), Shader.TileMode.CLAMP) }
+        val BOW = longArrayOf(0xFFFF5B5B, 0xFFFFA14A, 0xFFFFE66B, 0xFF6BE08A, 0xFF5DB4FF, 0xFF9B7BFF).map { it.toInt() }
         val LEAVES = longArrayOf(0xFFD9782D, 0xFFC4472B, 0xFFE8B23A, 0xFF9C5A2A).map { it.toInt() }
         val PETALS = longArrayOf(0xFFFFC4DA, 0xFFFFE3EE, 0xFFFF9FC2).map { it.toInt() }
     }

@@ -39,6 +39,15 @@ class Design(val j: JSONObject) {
     val cityBeat: Boolean = j.optBoolean("cityBeat", true)
     /** Nachts leuchten nur so viele Fenster, wie Akku da ist. */
     val cityPower: Boolean = j.optBoolean("cityPower", true)
+    /** Jede Mitteilung leuchtet als Fenster in der Farbe ihrer App. */
+    val cityNotes: Boolean = j.optBoolean("cityNotes", true)
+    /** Die Stadt fängt klein an und wächst mit den Wochen. */
+    val cityGrow: Boolean = j.optBoolean("cityGrow", true)
+    /** Sternschnuppen, Regenbogen und noch etwas. */
+    val rare: Boolean = j.optBoolean("rare", true)
+    /** Doppelt auf den Homescreen tippen sperrt das Handy. */
+    val tapLock: Boolean = j.optBoolean("tapLock", true)
+    val searchPeople: Boolean = j.optBoolean("searchPeople", true)
     val weather: Boolean = j.optBoolean("weather", true)
     val event: Boolean = j.optBoolean("event", true)
     val music: Boolean = j.optBoolean("music", false)
@@ -66,6 +75,14 @@ class Design(val j: JSONObject) {
     fun isleSize(which: String, situation: String): Float = j.optDouble("isle" + which + "_" + situation, 1.0).toFloat()
     val isleX: Float = j.optDouble("isleX", 0.0).toFloat()
     val isleY: Float = j.optDouble("isleY", 0.0).toFloat()
+    /** Countdown in der letzten Minute des Jahres. */
+    val newYear: Boolean = j.optBoolean("newYear", true)
+    /** Die laufende Schulstunde in der Insel. */
+    val planIsle: Boolean = j.optBoolean("planIsle", true)
+    /** Eigene Knöpfe im Schnellzugriff, siehe Actions. */
+    val isleActions: List<String> = j.optJSONArray("isleActions")?.let { a -> List(a.length()) { a.optString(it) }.filter { it.isNotBlank() }.distinct().take(Actions.MAX) } ?: listOf("licht", "foto", "sperren", "zentrale")
+    /** Was langes Drücken auf die Insel macht. */
+    val isleHold: String = j.optString("isleHold", "musik")
     val isleStay: Int = j.optInt("isleStay", 5)
     /** Netz, in dem „Debugging über WLAN“ anbleiben soll. Leer heißt aus. */
     val adbHome: String = j.optString("adbHome", "")

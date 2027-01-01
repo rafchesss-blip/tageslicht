@@ -31,6 +31,7 @@ private val COLORS = listOf(0xFFFFC27D, 0xFFFF8A7A, 0xFFFF6FA5, 0xFFC58BFF, 0xFF
 @Composable
 fun ColumnScope.Customize(a: MainActivity, onPlace: () -> Unit, close: () -> Unit) {
     var tab by rememberSaveableInt()
+    LaunchedEffect(a.openTab) { a.openTab?.let { tab = it } }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(tr("Gestalten", "Customize"), Modifier.weight(1f), fontSize = 30.sp, fontWeight = FontWeight.Light)
         TextButton(close) { Text(tr("Fertig", "Done")) }
@@ -59,7 +60,7 @@ private fun Preview(a: MainActivity, lock: Boolean) {
             LockCards(m, 80, false, a.now, Modifier.padding(top = 8.dp))
         } else Column(Modifier.fillMaxSize().padding(16.dp, 8.dp), Arrangement.SpaceBetween) {
             ClockText(a.now, d.font, (d.clockSize * .65f).toInt(), if (d.clockCenter) Modifier.align(Alignment.CenterHorizontally) else Modifier)
-            Row(Modifier.fillMaxWidth().card(24.dp).padding(vertical = 10.dp)) { for (i in 4..7) Box(Modifier.weight(1f), Alignment.Center) { m.slotApp(i)?.let { AppFace(it) } } }
+            Row(Modifier.fillMaxWidth().card(24.dp).padding(vertical = 10.dp)) { for (i in 4..7) Box(Modifier.weight(1f), Alignment.Center) { m.slotApp(i)?.let { AppFace(it) } ?: m.slotFolder(i)?.let { FolderFace(m, it) } } }
         }
     }
 }
@@ -119,6 +120,16 @@ private fun Backgrounds(a: MainActivity) {
     Toggle(tr("Fenster tanzen zur Musik", "Windows dance to the music"), tr("In der Stadt, solange etwas läuft", "In the city, while something is playing"), m.design.cityBeat) { m.change("cityBeat", it) }
     if (m.design.cityBeat) SoundAccess(a)
     Toggle(tr("Akku als Stadt", "Battery as a city"), tr("Je leerer der Akku, desto mehr Fenster gehen nachts aus", "The lower the battery, the more windows go dark at night"), m.design.cityPower) { m.change("cityPower", it) }
+    Toggle(tr("Mitteilungen als Fenster", "Notifications as windows"), tr("Für jede ungelesene Nachricht leuchtet ein Fenster in der Farbe der App", "For every unread message a window glows in the color of the app"), m.design.cityNotes) { m.change("cityNotes", it) }
+    if (m.design.cityNotes) NoteAccess(a)
+    val age = m.cityDays(a.now)
+    val coming = Life.STEPS.firstOrNull { it.first > age }
+    Toggle(tr("Die Stadt wächst mit", "The city grows with you"), if (!m.design.cityGrow) tr("Aus: Sie ist sofort fertig", "Off: it is finished right away") else tr("Ein ganzes Jahr lang. Tag ${age + 1}, Häuser: ${a.city.houses(m.cityAge(a.now))}, Baustellen: ${a.city.sites(m.cityAge(a.now))}. ", "For a whole year. Day ${age + 1}, houses: ${a.city.houses(m.cityAge(a.now))}, building sites: ${a.city.sites(m.cityAge(a.now))}. ") + (coming?.let { (if (it.first - age == 1) tr("Morgen kommt ", "Tomorrow: ") else tr("In ${it.first - age} Tagen kommt ", "In ${it.first - age} days: ")) + it.second } ?: tr("Sie ist fertig.", "It is finished.")), m.design.cityGrow) { m.change("cityGrow", it) }
+    Toggle(tr("Seltene Momente", "Rare moments"), tr("Sternschnuppen, besonders in den echten Nächten wie im August, ein Regenbogen nach dem Regen und ganz selten Besuch", "Shooting stars, especially on the real nights such as in August, a rainbow after rain and, very rarely, a visitor"), m.design.rare) { m.change("rare", it) }
+    if (m.design.rare) {
+        Text(tr("Gleich ansehen:", "See one now:"), Modifier.padding(bottom = 6.dp), color = Soft, fontSize = 14.sp)
+        Choice(listOf("stern" to tr("Sternschnuppen", "Shooting stars"), "regenbogen" to tr("Regenbogen", "Rainbow"), "ufo" to tr("Besuch", "Visitor")), "") { m.showMoment(it); m.toast(tr("Geh jetzt zum Homescreen, es dauert anderthalb Minuten", "Go to the home screen now, it lasts a minute and a half")) }
+    }
     Spacer(Modifier.height(16.dp))
     Pill(if (lock) tr("Auch für den Homescreen nehmen", "Use for the home screen too") else tr("Auch für den Sperrbildschirm nehmen", "Use for the lock screen too"), Modifier.fillMaxWidth()) { m.change(if (lock) "home" else "lock", b); m.toast(tr("Übernommen", "Applied")) }
 }
@@ -155,6 +166,9 @@ private fun HomeTab(a: MainActivity, onPlace: () -> Unit) {
     Toggle(tr("Uhr einfärben", "Tint the clock"), tr("Gilt auch für den Sperrbildschirm", "Applies to the lock screen too"), d.clockTint) { m.change("clockTint", it) }
     Toggle(tr("Uhr mittig", "Center the clock"), null, d.clockCenter) { m.change("clockCenter", it) }
     Head(tr("App-Reihen über der Leiste", "App rows above the dock")); Choice(listOf("1" to tr("Eine", "One"), "2" to tr("Zwei", "Two"), "3" to tr("Drei", "Three")), d.rows.toString()) { m.change("rows", it.toInt()) }
+    Head(tr("Gesten und Suche", "Gestures and search"))
+    Toggle(tr("Doppelt tippen sperrt", "Double tap to lock"), tr("Auf eine freie Stelle, braucht die Bedienungshilfe", "On an empty spot, needs the accessibility service"), d.tapLock) { m.change("tapLock", it) }
+    Toggle(tr("Kontakte in der Suche", "Contacts in search"), tr("Bleibt auf dem Handy", "Stays on the phone"), d.searchPeople) { m.change("searchPeople", it); if (it && a.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) a.askContacts() }
     Head("Widgets")
     Toggle(tr("Wetter", "Weather"), m.place ?: tr("Noch kein Ort eingetragen", "No location entered yet"), d.weather) { m.change("weather", it); if (it && m.place == null) onPlace() }
     Toggle(tr("Nächster Termin", "Next event"), null, d.event) { m.change("event", it) }
@@ -233,9 +247,14 @@ private fun IslandTab(a: MainActivity) {
     val m = a.model; val d = m.design
     val on = remember(a.checks) { VolumeKeys.allowed(a) }
     if (!on) HelpAccess(a, tr("Die Insel schwebt über allen Apps.", "The island floats above all apps."))
-    Toggle(tr("Insel an der Frontkamera", "Island at the front camera"), tr("Musik, Anrufe und neue Mitteilungen. Erscheint klein. Antippen klappt sie auf: ganze Nachricht, Anruf- oder Musikmenü. Offen blätterst du zur Seite zwischen Musik, Timer, Heute und Schnellzugriff. Ist sie klein, versteckt der Wisch zur Seite sie, ein Tipp auf die Kamera holt sie zurück. Lange drücken öffnet die Musik-App. Ist die App selbst offen, etwa bei einem Video, bleibt die Insel weg.", "Music, calls and new notifications. Appears small. Tapping expands it: full message, call or music menu. When open, swipe sideways to move between music, timer, today and quick actions. When small, swiping sideways hides it and a tap on the camera brings it back. Long press opens the music app. If that app itself is open, for example with a video, the island stays away."), d.island) { m.change("island", it) }
+    Toggle(tr("Insel an der Frontkamera", "Island at the front camera"), tr("Musik, Anrufe und neue Mitteilungen. Erscheint klein. Antippen klappt sie auf: ganze Nachricht, Anruf- oder Musikmenü. Offen blätterst du zur Seite zwischen Musik, Timer, Heute und Schnellzugriff. Ist sie klein, versteckt der Wisch zur Seite sie, ein Tipp auf die Kamera holt sie zurück. Ist die App selbst offen, etwa bei einem Video, bleibt die Insel weg.", "Music, calls and new notifications. Appears small. Tapping expands it: full message, call or music menu. When open, swipe sideways to move between music, timer, today and quick actions. When small, swiping sideways hides it and a tap on the camera brings it back. If that app itself is open, for example with a video, the island stays away."), d.island) { m.change("island", it) }
     if (d.island) {
         Toggle(tr("Im App-Look", "In the app look"), tr("Statt Schwarz, sobald sie groß ist", "Instead of black, once it is large"), d.islandLook) { m.change("islandLook", it) }
+        Head(tr("Schnellzugriff in der Insel", "Quick actions in the island"))
+        ActionEditor(a)
+        Head(tr("Silvester", "New Year's Eve"))
+        Toggle(tr("Countdown zu Mitternacht", "Countdown to midnight"), tr("In der letzten Minute des Jahres zählt die Insel mit", "The island counts down the last minute of the year"), d.newYear) { m.change("newYear", it) }
+        if (d.newYear && on) Pill(tr("Countdown ansehen", "Preview countdown"), Modifier.fillMaxWidth()) { NewYear.probe = System.currentTimeMillis() + 15_000 }
         IsleShape(a, on)
         SoundAccess(a)
         if (on && !remember(a.checks) { Settings.canDrawOverlays(a) }) Allow(tr("„Über anderen Apps einblenden“ erlauben, damit die Insel bei Videos und Spielen im Vollbild verschwindet", "Allow “Display over other apps” so the island disappears in full-screen videos and games")) { a.askOverlay() }
@@ -282,6 +301,11 @@ private fun ModeTab(a: MainActivity) {
             if (d.schoolFree) Chip(tr("Bundesland: ", "Federal state (Germany): ") + (Modes.LANDS.find { it.first == d.land }?.second ?: tr("auswählen", "choose")), d.land.isEmpty()) {
                 android.app.AlertDialog.Builder(a).setTitle(tr("Bundesland", "Federal state (Germany)")).setItems(Modes.LANDS.map { it.second }.toTypedArray()) { _, i -> m.changeLand(Modes.LANDS[i].first) }.show()
             }
+        }
+        if (k == "schule") {
+            var edit by remember { mutableStateOf(false) }
+            Toggle(tr("Stundenplan in der Insel", "Timetable in the island"), m.lesson(a.now)?.let { it.title + ", ${it.left} min" } ?: tr("Zeigt im Modus Schule das Fach und wie lange es noch dauert", "In school mode, shows the subject and how long it still lasts"), d.planIsle) { m.change("planIsle", it) }
+            if (d.planIsle) { Chip(if (edit) tr("Stundenplan zuklappen", "Close timetable") else tr("Stundenplan bearbeiten", "Edit timetable"), edit) { edit = !edit }; if (edit) { Spacer(Modifier.height(10.dp)); PlanEditor(a) } }
         }
         Toggle(tr("Dabei „Nicht stören“", "With “Do Not Disturb”"), null, d.modeQuiet(k)) { m.change("still_" + k, it) }
         if (d.modeQuiet(k) && !policy) Allow(tr("Zugriff auf „Nicht stören“ erlauben", "Allow “Do Not Disturb” access")) { a.open(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
@@ -349,12 +373,24 @@ private fun General(a: MainActivity, onPlace: () -> Unit) {
     Line(tr("Als Standard-Launcher festlegen", "Set as default launcher"), tr("Dann führt die Home-Taste hierher", "Then the home button leads here"), { a.askDefault() })
     Line(tr("Einrichtung öffnen", "Open setup"), tr("Alle Berechtigungen auf einen Blick", "All permissions at a glance"), { m.changeSetup(false) })
     Line(tr("Ort für Wetter und Sonnenstand", "Location for weather and sun position"), m.place ?: tr("Nicht eingetragen", "Not entered"), onPlace)
+    Head(tr("Sichern und teilen", "Back up and share"))
+    Line(tr("Alles sichern", "Back up everything"), tr("Gestaltung, Apps, Ordner, Modi, Stundenplan und Fotos in einer Datei. Versteckte Apps und Widgets sind nicht dabei.", "Design, apps, folders, modes, timetable and photos in one file. Hidden apps and widgets are not included."), { a.saveAll() })
+    Line(tr("Nur den Look teilen", "Share only the look"), tr("Farben, Symbole, Uhr und Hintergründe, ohne Apps und Fotos", "Colors, icons, clock and backgrounds, without apps or photos"), { a.shareLook() })
+    Line(tr("Datei laden", "Load a file"), tr("Eine Sicherung oder ein Look von Freunden", "A backup or a look from friends"), { a.loadAll() })
+    if (m.undoable) Line(tr("Letztes Laden rückgängig machen", "Undo last load"), tr("Zurück zu deiner Gestaltung von davor", "Back to your setup from before"), { m.undoRestore() })
+    Spacer(Modifier.height(8.dp))
     Toggle(tr("Akku sparen", "Battery saver"), tr("Der Hintergrund steht still", "The background stands still"), m.saving) { m.changeSaving(it) }
     // Erscheint nur, wenn die Erlaubnis am Computer erteilt wurde.
-    if (remember(a.checks) { Debugging.allowed(a) }) Toggle(tr("Debugging über WLAN anlassen", "Keep wireless debugging on"), tr("Schaltet es in diesem WLAN immer wieder ein, in anderen nie. Nur gekoppelte Computer kommen drauf.", "Turns it back on in this Wi-Fi, never in others. Only paired computers can connect."), m.design.adbHome.isNotEmpty()) { on ->
-        val here = if (on) Debugging.home(a) else ""
-        if (here == null) m.toast(tr("Bitte zuerst mit dem WLAN zu Hause verbinden", "Please connect to your home Wi-Fi first"))
-        else { m.change("adbHome", here); Debugging.set(a, on); if (on && VolumeKeys.live == null) m.toast(tr("Dafür muss die Bedienungshilfe an sein", "This needs the accessibility service to be on")) }
+    if (remember(a.checks) { Debugging.allowed(a) }) {
+        fun keep(on: Boolean) {
+            val here = if (on) Debugging.home(a) else ""
+            if (here == null) m.toast(tr("Bitte zuerst mit deinem WLAN verbinden", "Please connect to your Wi-Fi first"))
+            else { m.change("adbHome", here); Debugging.set(a, on); if (on) m.toast(if (VolumeKeys.live == null) tr("Dafür muss die Bedienungshilfe an sein", "This needs the accessibility service to be on") else tr("Dieses WLAN ist gemerkt", "This Wi-Fi is saved")) }
+        }
+        val saved = m.design.adbHome; val here = remember(a.checks, a.now, saved) { Debugging.home(a) }
+        Toggle(tr("Debugging über WLAN anlassen", "Keep wireless debugging on"), tr("Schaltet es im gemerkten WLAN immer wieder ein, in anderen nicht. Nur gekoppelte Computer kommen drauf.", "Turns it back on in the saved Wi-Fi, not in others. Only paired computers can connect.") +
+            if (saved.isEmpty()) "" else if (!Debugging.unique(saved)) tr(" Achtung: Dieses WLAN lässt sich nicht eindeutig erkennen, ein fremdes kann genauso aussehen.", " Careful: this Wi-Fi cannot be recognized for certain, another one may look the same.") else if (here == saved) tr(" Du bist gerade im gemerkten WLAN.", " You are in the saved Wi-Fi right now.") else "", saved.isNotEmpty()) { keep(it) }
+        if (saved.isNotEmpty() && here != null && here != saved) Pill(tr("Auf dieses WLAN wechseln", "Switch to this Wi-Fi"), Modifier.fillMaxWidth()) { keep(true) }
     }
     Text(tr("Wenn sich ein Schalter in Android nicht einschalten lässt: App-Info von Tageslicht öffnen, oben rechts auf die drei Punkte tippen und „Eingeschränkte Einstellungen zulassen“ wählen.", "If a switch in Android cannot be turned on: open the app info of Tageslicht, tap the three dots at the top right and choose “Allow restricted settings”."), Modifier.padding(vertical = 12.dp), color = Soft, fontSize = 14.sp)
     Pill(tr("App-Info öffnen", "Open app info"), Modifier.fillMaxWidth()) { a.open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", a.packageName, null))) }

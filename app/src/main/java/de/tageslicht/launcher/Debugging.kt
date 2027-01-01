@@ -26,8 +26,10 @@ class Debugging(private val c: Context) {
     /** Vertraut Android dem Netz nicht, soll die Nachfrage nicht endlos wiederkommen. */
     private var tries = 0
     private val again = Runnable {
-        if (allowed(c) && here != null && here == model.design.adbHome && !isOn(c) && tries < 3) { tries++; set(c, true) }
+        if (allowed(c) && here != null && here == model.design.adbHome && !isOn(c) && tries < 3) { tries++; set(c, true); main.removeCallbacks(calm); main.postDelayed(calm, 600_000) }
     }
+    /** Hat es zehn Minuten gehalten, zählen die alten Versuche nicht mehr. */
+    private val calm = Runnable { if (isOn(c)) { tries = 0 } }
     private fun soon(ms: Long) { main.removeCallbacks(again); main.postDelayed(again, ms) }
     private val wifi = object : ConnectivityManager.NetworkCallback() {
         override fun onLinkPropertiesChanged(n: Network, p: LinkProperties) { val s = sign(p); main.post { if (s != here) { here = s; tries = 0; soon(3000) } } }
@@ -49,11 +51,17 @@ class Debugging(private val c: Context) {
         fun allowed(c: Context) = c.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
         fun isOn(c: Context) = Settings.Global.getInt(c.contentResolver, KEY, 0) == 1
         fun set(c: Context, on: Boolean) { runCatching { Settings.Global.putInt(c.contentResolver, KEY, if (on) 1 else 0) } }
-        /** Woran das Netz wiedererkannt wird: Adresse des Routers und eigener Adressbereich. */
+        /**
+         * Woran das Netz wiedererkannt wird. Die normale Adresse ist bei fast jeder Fritzbox gleich,
+         * die lokale IPv6-Adresse des Routers enthält meist seine Gerätenummer und ist je Router anders.
+         */
         private fun sign(p: LinkProperties): String? {
             val router = p.routes.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }?.gateway?.hostAddress ?: return null
-            return router + "/" + p.linkAddresses.firstOrNull { it.address is Inet4Address }?.prefixLength
+            val own = p.routes.firstOrNull { it.isDefaultRoute && it.gateway is java.net.Inet6Address }?.gateway?.hostAddress?.substringBefore('%').orEmpty()
+            return router + "/" + p.linkAddresses.firstOrNull { it.address is Inet4Address }?.prefixLength + if (own.startsWith("fe80")) " $own" else ""
         }
+        /** Falsch, wenn das Netz kein eigenes Merkmal hat und mit anderen verwechselt werden kann. */
+        fun unique(sign: String) = " " in sign
         /** Das WLAN, mit dem das Handy gerade verbunden ist. */
         fun home(c: Context): String? {
             val n = c.getSystemService(ConnectivityManager::class.java)

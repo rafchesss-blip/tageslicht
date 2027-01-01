@@ -65,6 +65,19 @@ object IconStudio {
         return empty(s).also { Canvas(it).drawBitmap(src, 0f, 0f, p) }
     }
 
+    /** Die kräftigste Farbe eines Symbols. Graue Symbole ergeben warmes Licht. */
+    fun mainColor(d: Drawable): Int {
+        val b = Bitmap.createScaledBitmap(full(d, 96), 16, 16, true)
+        val hsv = FloatArray(3); var x = 0f; var y = 0f; var sum = 0f
+        for (i in 0 until 256) {
+            val p = b.getPixel(i % 16, i / 16); if (Color.alpha(p) < 120) continue
+            Color.colorToHSV(p, hsv); val w = hsv[1] * hsv[2]; if (w < .15f) continue
+            val a = Math.toRadians(hsv[0].toDouble()); x += kotlin.math.cos(a).toFloat() * w; y += kotlin.math.sin(a).toFloat() * w; sum += w
+        }
+        if (sum < 6f) return 0xFFFFE2B0.toInt()
+        return Color.HSVToColor(floatArrayOf(((Math.toDegrees(kotlin.math.atan2(y, x).toDouble()) + 360) % 360).toFloat(), .75f, 1f))
+    }
+
     fun render(d: Drawable, look: String, tint: Int, shape: String, s: Int): Bitmap {
         val out = empty(s)
         val c = Canvas(out)

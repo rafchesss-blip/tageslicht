@@ -24,7 +24,17 @@ class Track(val title: String, val artist: String, val art: ImageBitmap?, val pl
     class Extra(val name: String, val icon: ImageBitmap?, val action: String)
     fun progress(): Float = if (duration <= 0) 0f else ((position + if (playing) ((android.os.SystemClock.elapsedRealtime() - at) * speed).toLong() else 0L).toFloat() / duration).coerceIn(0f, 1f)
 }
-class Note(val key: String, val pkg: String, val app: String, val title: String, val text: String, val secret: Boolean, val intent: PendingIntent?, val autoCancel: Boolean, val full: String = text, val actions: List<Pair<String, PendingIntent>> = emptyList())
+class Note(val key: String, val pkg: String, val app: String, val title: String, val text: String, val secret: Boolean, val intent: PendingIntent?, val autoCancel: Boolean, val full: String = text, val actions: List<Pair<String, PendingIntent>> = emptyList(), val reply: Reply? = null)
+
+/** Antworten direkt aus der Mitteilung, so wie es die App anbietet. */
+class Reply(private val intent: PendingIntent, private val inputs: Array<android.app.RemoteInput>) {
+    fun send(c: Context, text: String): Boolean = runCatching {
+        val i = android.content.Intent()
+        android.app.RemoteInput.addResultsToIntent(inputs, i, android.os.Bundle().apply { for (r in inputs) if (r.allowFreeFormInput) putCharSequence(r.resultKey, text) })
+        android.app.RemoteInput.setResultsSource(i, android.app.RemoteInput.SOURCE_FREE_FORM_INPUT)
+        intent.send(c, 0, i)
+    }.isSuccess
+}
 
 /** Ein Anruf, so wie ihn die Telefon-App als Mitteilung meldet. Gilt auch für WhatsApp und andere. */
 class Call(val key: String, val pkg: String, val name: String, val app: String, val incoming: Boolean, val since: Long, val answer: PendingIntent?, val end: PendingIntent?, val more: List<Pair<String, PendingIntent>>, val open: PendingIntent?)
@@ -70,7 +80,8 @@ class NoteService : NotificationListenerService() {
         model.showNotes(list.filter { it.notification.category != Notification.CATEGORY_CALL }.sortedByDescending { it.postTime }.filter { it.isClearable && it.packageName != packageName && it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 && it.notification.visibility != Notification.VISIBILITY_SECRET && it.notification.category != Notification.CATEGORY_TRANSPORT }.map { s ->
             val n = s.notification
             val app = appName(s.packageName)
-            Note(s.key, s.packageName, app, n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "", n.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: "", n.visibility != Notification.VISIBILITY_PUBLIC, n.contentIntent, n.flags and Notification.FLAG_AUTO_CANCEL != 0, fullText(n), n.actions.orEmpty().filter { it.actionIntent != null && !it.title.isNullOrBlank() && it.remoteInputs.isNullOrEmpty() }.take(3).map { it.title.toString() to it.actionIntent })
+            Note(s.key, s.packageName, app, n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "", n.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: "", n.visibility != Notification.VISIBILITY_PUBLIC, n.contentIntent, n.flags and Notification.FLAG_AUTO_CANCEL != 0, fullText(n), n.actions.orEmpty().filter { it.actionIntent != null && !it.title.isNullOrBlank() && it.remoteInputs.isNullOrEmpty() }.take(3).map { it.title.toString() to it.actionIntent },
+                n.actions.orEmpty().firstOrNull { x -> x.actionIntent != null && x.remoteInputs.orEmpty().any { it.allowFreeFormInput } }?.let { Reply(it.actionIntent, it.remoteInputs) })
         })
     }
 

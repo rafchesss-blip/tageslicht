@@ -68,6 +68,27 @@ class Model(app: Application) {
     var notes by mutableStateOf<List<Note>>(emptyList()); private set
     var turn by mutableStateOf(prefs.getInt("turn", 0)); private set
     val media = Media(app)
+    var folders by mutableStateOf(readFolders()); private set
+    var plan by mutableStateOf(Plan.of(prefs.getString("plan", null))); private set
+    fun changePlan(p: Plan) { plan = p; prefs.edit { putString("plan", p.json().toString()) } }
+    /** Die laufende Stunde. Nur im Modus Schule, und nicht in den Ferien. */
+    fun lesson(now: Long): Plan.Now? {
+        if (mode != "schule") return null
+        val today = Modes.day(java.util.Calendar.getInstance().apply { timeInMillis = now })
+        return if (design.schoolFree && free.any { today >= it.from && today <= it.to }) null else plan.at(now)
+    }
+    /** Seit wann die Stadt wächst: seit Tageslicht auf dem Handy ist. */
+    private var cityStart = prefs.getLong("cityStart", 0L).takeIf { it > 0 } ?: runCatching { app.packageManager.getPackageInfo(app.packageName, 0).firstInstallTime }.getOrDefault(System.currentTimeMillis()).also { t -> prefs.edit { putLong("cityStart", t) } }
+    /** Auf halbe Stunden genau, so oft wird die Stadt neu gemalt. */
+    fun cityAge(now: Long) = ((now - cityStart) / 1_800_000 / 48f).coerceIn(0f, 999f)
+    fun cityDays(now: Long) = ((now - cityStart) / 86_400_000).toInt().coerceIn(0, 999)
+    /** Von Hand gewählter seltener Moment und wann er begann. */
+    var moment by mutableStateOf("" to 0L); private set
+    fun showMoment(k: String) { moment = k to System.currentTimeMillis() }
+    private var bowUntil by mutableStateOf(0L)
+    /** Farben der Mitteilungen, die älteste zuerst. */
+    private var lamps by mutableStateOf<List<Pair<String, Int>>>(emptyList())
+    private val colors = HashMap<String, Int>()
     var saving by mutableStateOf(prefs.getBoolean("saving", false)); private set
     var hintSeen by mutableStateOf(prefs.getBoolean("hint", false)); private set
     /** Einrichtung beim ersten Öffnen. Wer Tageslicht schon länger hat, sieht sie nicht. */
@@ -100,7 +121,9 @@ class Model(app: Application) {
     val timers = Timers(app, prefs)
     /** Akkustand in Prozent. */
     var level by mutableStateOf(100); private set
-    fun life(now: Long) = Life(Life.season(design.season, now), design.alive, design.cityBeat && media.track?.playing == true, if (design.cityPower) (level + 4) / 5 / 20f else -1f)
+    fun life(now: Long) = Life(Life.season(design.season, now), design.alive, design.cityBeat && media.track?.playing == true, if (design.cityPower) (level + 4) / 5 / 20f else -1f,
+        if (design.cityGrow) cityAge(now) else 999f, if (design.cityNotes) lamps.filter { l -> hidden.none { it.startsWith(l.first + "/") } }.map { it.second } else emptyList(),
+        design.rare, design.rare && now < bowUntil, design.rare && Life.meteors(now), moment.first, moment.second)
 
     var mode by mutableStateOf(prefs.getString("mode", "normal")!!); private set
     /** Jeder Modus merkt sich Apps und Hintergründe selbst. Beim ersten Mal übernimmt er die Apps von jetzt. */
@@ -259,7 +282,15 @@ class Model(app: Application) {
         if (name !in design.home.photos && name !in design.lock.photos) File(ctx.filesDir, "bg/" + name).delete()
     }
 
-    fun showNotes(all: List<Note>) { notes = all }
+    fun showNotes(all: List<Note>) {
+        notes = all
+        val pkgs = all.map { it.pkg }.reversed().take(12)
+        scope.launch {
+            val new = withContext(Dispatchers.IO) { pkgs.distinct().filter { it !in colors }.associateWith { p -> runCatching { IconStudio.mainColor(ctx.packageManager.getApplicationIcon(p)) }.getOrDefault(0xFFFFC27D.toInt()) } }
+            colors += new
+            if (notes === all) lamps = pkgs.map { it to (colors[it] ?: 0xFFFFC27D.toInt()) }
+        }
+    }
     /** Laufender oder eingehender Anruf und die eben eingetroffene Mitteilung, beides für die Insel. */
     var call by mutableStateOf<Call?>(null); private set
     var pop by mutableStateOf<Note?>(null); private set
@@ -289,6 +320,36 @@ class Model(app: Application) {
             Shortcut((s.shortLabel ?: "").toString(), icon) { runCatching { launcherApps.startShortcut(s, null, null) } }
         }
     }.getOrDefault(emptyList())
+
+    /** Ein Kurzbefehl zum Auswählen für die Insel. */
+    class Found(val key: String, val name: String, val app: String, val icon: ImageBitmap?)
+    fun allShortcuts(): List<Found> = runCatching {
+        if (!launcherApps.hasShortcutHostPermission()) return emptyList()
+        val q = LauncherApps.ShortcutQuery().setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST)
+        users.userProfiles.flatMap { u -> runCatching { launcherApps.getShortcuts(q, u) }.getOrNull().orEmpty() }.filter { s -> s.isEnabled && hidden.none { it.startsWith(s.`package` + "/") } }.map { s ->
+            val name = (s.shortLabel ?: s.longLabel ?: "").toString()
+            Found("kurz:" + JSONObject().put("pkg", s.`package`).put("id", s.id).put("user", users.getSerialNumberForUser(s.userHandle)).put("name", name), name, appOf(s.`package`)?.label ?: s.`package`, iconOf(s))
+        }.sortedBy { it.app.lowercase() }
+    }.getOrDefault(emptyList())
+    private fun iconOf(s: android.content.pm.ShortcutInfo) = runCatching { launcherApps.getShortcutIconDrawable(s, ctx.resources.displayMetrics.densityDpi)?.let { IconStudio.render(it, "original", 0, "rund", 96).asImageBitmap() } }.getOrNull()
+    private val shortcutIcons = HashMap<String, ImageBitmap?>()
+    fun shortcutIcon(key: String, j: JSONObject): ImageBitmap? {
+        shortcutIcons[key]?.let { return it }
+        val found = runCatching {
+            val q = LauncherApps.ShortcutQuery().setPackage(j.optString("pkg")).setShortcutIds(listOf(j.optString("id"))).setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+            launcherApps.getShortcuts(q, users.getUserForSerialNumber(j.optLong("user"))!!)?.firstOrNull()?.let { iconOf(it) }
+        }.getOrNull() ?: appOf(j.optString("pkg"))?.icon
+        if (found != null) shortcutIcons[key] = found
+        return found
+    }
+    fun startShortcut(j: JSONObject) { runCatching { launcherApps.startShortcut(j.getString("pkg"), j.getString("id"), null, null, users.getUserForSerialNumber(j.optLong("user"))!!) }.onFailure { toast(tr("Der Kurzbefehl geht nicht mehr", "This shortcut no longer works")) } }
+    private var pinned = emptySet<Pair<String, Long>>()
+    /** Angeheftete Kurzbefehle bleiben gültig, auch wenn die App sie aus ihrer Liste nimmt. */
+    fun syncPins() {
+        val want = design.isleActions.filter { it.startsWith("kurz:") }.mapNotNull { Actions.data(it) }.groupBy({ it.optString("pkg") to it.optLong("user") }, { it.optString("id") })
+        for (k in want.keys + pinned) runCatching { launcherApps.pinShortcuts(k.first, want[k].orEmpty(), users.getUserForSerialNumber(k.second)!!) }
+        pinned = want.keys
+    }
 
     fun reload() {
         loading?.cancel()
@@ -327,6 +388,79 @@ class Model(app: Application) {
         } + empty.drop(8) })
     }
 
+    // Ordner stehen als ordner:Kennung auf einem Platz.
+
+    private fun readFolders(): List<Folder> = readFolders(runCatching { JSONArray(prefs.getString("folders", "[]")) }.getOrDefault(JSONArray()))
+    private fun readFolders(a: JSONArray) = List(a.length()) { a.optJSONObject(it) }.mapNotNull { j -> j?.run { Folder(optString("id"), optString("name").take(30), optJSONArray("apps")?.let { l -> List(l.length()) { l.optString(it) } }.orEmpty()) } }
+    private fun foldersJson(clean: Boolean = false) = JSONArray(folders.map { f -> JSONObject().put("id", f.id).put("name", f.name).put("apps", JSONArray(if (clean) f.apps - hidden else f.apps)) })
+    private fun saveFolders(l: List<Folder>) { folders = l; prefs.edit { putString("folders", foldersJson().toString()) } }
+    fun slotFolder(i: Int): Folder? = slots[i]?.takeIf { it.startsWith("ordner:") }?.let { k -> folders.find { "ordner:" + it.id == k } }
+    fun folderApps(f: Folder): List<App> = f.apps.mapNotNull { k -> if (k in hidden) null else apps.find { it.key == k } }
+    fun changeFolder(f: Folder) = saveFolders(folders.map { if (it.id == f.id) f else it })
+    fun makeFolder(slot: Int, app: App): Folder {
+        val f = Folder(UUID.randomUUID().toString().take(8), tr("Ordner", "Folder"), listOf(app.key))
+        saveFolders(folders + f); setSlot(slot, "ordner:" + f.id)
+        return f
+    }
+    /** Löst einen Ordner auf. Seine Apps füllen die freien Plätze, der Rest bleibt in der App-Liste. */
+    fun dissolve(slot: Int) {
+        val f = slotFolder(slot) ?: return
+        setSlot(slot, null)
+        for ((n, app) in folderApps(f).withIndex()) { if (app.key in slots) continue; val to = if (n == 0) slot else slots.indices.firstOrNull { it < 8 + 4 * (design.rows - 1) && slotApp(it) == null && slotFolder(it) == null } ?: break; setSlot(to, app.key) }
+        // Ein anderer Modus kann denselben Ordner noch zeigen.
+        if (Modes.ALL.none { prefs.getString("mode_" + it.first, "")!!.contains("ordner:" + f.id) }) saveFolders(folders.filter { it.id != f.id })
+    }
+
+    // Sichern und Teilen
+
+    private fun shown(slot: String) = slot !in hidden
+    private fun everything(): JSONObject {
+        fun slotsOf(a: JSONArray?) = JSONArray(List(a?.length() ?: 0) { a!!.optString(it) }.map { if (shown(it)) it else "" })
+        val d = JSONObject(design.j.toString()).apply { remove("adbHome") }
+        if (d.has("tiles")) d.put("tiles", design.tiles.filter { it.removePrefix("app:") !in hidden }.joinToString(","))
+        d.put("isleActions", JSONArray(design.isleActions.filter { k -> k.removePrefix("app:") !in hidden && !(k.startsWith("kurz:") && hidden.any { it.startsWith(Actions.data(k)?.optString("pkg") + "/") }) }))
+        if (design.isleHold.removePrefix("app:") in hidden || design.isleHold.startsWith("kurz:")) d.remove("isleHold")
+        val modes = JSONObject()
+        for ((k, _) in Modes.ALL) prefs.getString("mode_$k", null)?.let { s -> runCatching { JSONObject(s) }.getOrNull() }?.let { j -> if (j.has("slots")) j.put("slots", slotsOf(j.optJSONArray("slots"))); modes.put(k, j) }
+        return JSONObject().put("art", "alles").put("design", d).put("slots", slotsOf(JSONArray(slots.map { it ?: "" }))).put("folders", foldersJson(true)).put("modes", modes).put("mode", mode).put("plan", plan.json()).put("cityStart", cityStart).put("place", place).put("lat", lat).put("lon", lon)
+    }
+    fun backup(to: Uri) = scope.launch {
+        val j = everything()
+        val scenes = listOf(design.home, design.lock) + j.getJSONObject("modes").let { m -> m.keys().asSequence().toList().flatMap { k -> listOf("home", "lock").mapNotNull { m.getJSONObject(k).optJSONObject(it)?.let(::Backdrop) } } }
+        val ok = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openOutputStream(to, "wt")!!.use { Backup.write(it, j, scenes.flatMap { b -> b.photos }.distinct().map { File(ctx.filesDir, "bg/$it") }) } }.isSuccess }
+        toast(if (ok) tr("Gesichert", "Saved") else tr("Das hat nicht geklappt", "That did not work"))
+    }
+    /** Legt den Look als kleine Datei zum Verschicken bereit. */
+    fun lookFile(): File? = runCatching { File(ctx.cacheDir, "teilen").apply { mkdirs() }.let { File(it, "Tageslicht-Look.zip") }.also { f -> f.outputStream().use { Backup.write(it, Backup.look(design), emptyList()) } } }.getOrNull()
+    /** Sieht nur nach, was in der Datei steckt: look, alles oder null. */
+    suspend fun peek(from: Uri): String? = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openInputStream(from)!!.use { Backup.read(it, null) }?.optString("art") }.getOrNull() }
+    fun restore(from: Uri) = scope.launch {
+        val j = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openInputStream(from)!!.use { Backup.read(it, File(ctx.filesDir, "bg")) } }.getOrNull() }
+        val before = everything().toString()
+        val ok = j != null && runCatching { apply(j) }.isSuccess
+        if (ok) { prefs.edit { putString("vorher", before) }; undoable = true }
+        toast(if (ok) tr("Geladen", "Loaded") else tr("Diese Datei passt nicht zu Tageslicht", "This file does not fit Tageslicht"))
+    }
+    /** Der Stand vor dem letzten Laden. */
+    var undoable by mutableStateOf(prefs.contains("vorher")); private set
+    fun undoRestore() { val s = prefs.getString("vorher", null) ?: return; runCatching { apply(JSONObject(s)) }; prefs.edit { remove("vorher") }; undoable = false }
+    private fun apply(j: JSONObject) {
+        val d = j.getJSONObject("design")
+        if (j.optString("art") == "look") { design = Backup.mixLook(design, d); prefs.edit { putString("design", design.j.toString()) }; reload(); return }
+        // Erst alles lesen, dann alles schreiben. So bleibt bei einer kaputten Datei der alte Stand.
+        val next = Design(Backup.clean(d).put("adbHome", design.adbHome))
+        fun slotsOf(a: JSONArray?) = List(16) { i -> (a?.optString(i, "") ?: "").ifEmpty { null } }
+        val places = slotsOf(j.optJSONArray("slots")); val packs = readFolders(j.optJSONArray("folders") ?: JSONArray())
+        val modes = Modes.ALL.map { (k, _) -> k to j.optJSONObject("modes")?.optJSONObject(k)?.let { o -> JSONObject().apply { if (o.has("slots")) put("slots", JSONArray(slotsOf(o.optJSONArray("slots")).map { it ?: "" })); for (s in listOf("home", "lock")) o.optJSONObject(s)?.let { put(s, Backup.scene(it)) } } } }
+        val lessons = Plan.of(j.optJSONObject("plan")?.toString())
+        design = next; mode = j.optString("mode").takeIf { k -> Modes.ALL.any { it.first == k } } ?: "normal"
+        prefs.edit { putString("design", next.j.toString()); putString("mode", mode); for ((k, o) in modes) if (o == null) remove("mode_$k") else putString("mode_$k", o.toString()); remove("modeWant") }
+        saveFolders(packs); saveSlots(places); changePlan(lessons)
+        j.optLong("cityStart").takeIf { it in 1..System.currentTimeMillis() }?.let { cityStart = it; prefs.edit { putLong("cityStart", it) } }
+        if (j.has("lat") && j.has("lon") && j.has("place")) { place = j.getString("place").take(80); lat = j.getDouble("lat").coerceIn(-90.0, 90.0); lon = j.getDouble("lon").coerceIn(-180.0, 180.0); prefs.edit { putString("place", place); putString("lat", "$lat"); putString("lon", "$lon") }; loadWeather() }
+        syncPins(); checkMode(); reload()
+    }
+
     private fun readSlots(): List<String?> {
         val a = JSONArray(prefs.getString("slots", "[]"))
         return List(16) { i -> a.optString(i, "").ifEmpty { null } }
@@ -336,7 +470,7 @@ class Model(app: Application) {
     fun setSlot(i: Int, key: String?) = saveSlots(slots.mapIndexed { n, k -> if (n == i) key else if (key != null && k == key) null else k })
     fun addToHome(app: App) {
         if (app.key in slots) return
-        val free = slots.indices.firstOrNull { it < 8 + 4 * (design.rows - 1) && slotApp(it) == null }
+        val free = slots.indices.firstOrNull { it < 8 + 4 * (design.rows - 1) && slotApp(it) == null && slotFolder(it) == null }
         if (free == null) toast(tr("Der Homescreen ist voll. Entferne zuerst eine App.", "The home screen is full. Remove an app first.")) else setSlot(free, app.key)
     }
 
@@ -411,6 +545,10 @@ class Model(app: Application) {
                 temperature = c.getDouble("temperature_2m").roundToInt()
                 weatherCode = c.getInt("weather_code")
                 weatherAt = System.currentTimeMillis()
+                // Hört der Regen auf und die Sonne kommt durch, steht eine halbe Stunde lang ein Regenbogen am Himmel.
+                val w = Weather.of(weatherCode)
+                if (w.rain > 0) prefs.edit { putLong("rainAt", weatherAt) }
+                else if (w.cloud < .7f && w.snow == 0f && weatherAt - prefs.getLong("rainAt", 0) < 90 * 60_000) { bowUntil = weatherAt + 30 * 60_000; prefs.edit { remove("rainAt") } }
             }
         }
     }

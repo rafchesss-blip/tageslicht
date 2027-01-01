@@ -28,6 +28,17 @@ object Sun {
     }
 }
 
+/** Die echte Mondphase, aus der mittleren Zeit zwischen zwei Neumonden. */
+object Moon {
+    /** 0 Neumond, .25 zunehmender Halbmond, .5 Vollmond, .75 abnehmender Halbmond. */
+    fun phase(at: Long): Float { val d = (at - 947_182_440_000L) / 86_400_000.0 / 29.530588853; return (d - floor(d)).toFloat() }
+    /** Die beleuchtete Fläche um den Nullpunkt, zunehmend gezeichnet: rechts hell. Abnehmend wird sie gespiegelt. */
+    fun lit(path: Path, phase: Float, r: Float) {
+        val k = cos(2 * PI.toFloat() * phase); val e = max(abs(k) * r, .01f)
+        path.rewind(); path.addArc(-r, -r, r, r, -90f, 180f); path.arcTo(-e, -r, e, r, 90f, if (k > 0) -180f else 180f, false); path.close()
+    }
+}
+
 /** Der lebende Hintergrund. Szenen sind in einem Raster von 390 Einheiten Breite gezeichnet. */
 class SceneView(context: Context) : View(context) {
     private class Building(val x: Float, val w: Float, val h: Float, val top: Float, val windows: List<FloatArray>)
@@ -95,6 +106,26 @@ class SceneView(context: Context) : View(context) {
             }
         }
     }
+    /** Tag, an dem die Baustelle eines Hauses aufmacht. 0 steht von Anfang an: nur zwei Häuser vorn. */
+    private val born = layers.mapIndexed { l, list ->
+        val first = if (l == 2) list.indices.filter { list[it].x > 60 && list[it].x < 300 }.sortedByDescending { list[it].h }.take(2) else emptyList()
+        val rest = (list.indices - first.toSet()).shuffled(Random(31L + l)).sortedBy { !seen(list[it]) }
+        val from = intArrayOf(70, 14, 1)[l]; val to = intArrayOf(Life.DONE - SPAN[0], 320, 250)[l]
+        IntArray(list.size).also { b -> rest.forEachIndexed { k, i -> b[i] = from + (to - from) * k / (rest.size - 1).coerceAtLeast(1) } }
+    }
+    private fun seen(o: Building) = o.x + o.w > 4 && o.x < 384
+    /** Baufortschritt: unter 0 noch nichts, ab 1 fertig. */
+    private fun built(l: Int, i: Int, days: Float = life.age): Float { val b = born[l][i]; return if (b == 0) 1f else if (days < b) -1f else (days - b) / SPAN[l] }
+    /** Wie hoch ein Haus schon ist. Erst die Grube, dann wächst der Rohbau langsam nach oben. */
+    private fun tall(l: Int, i: Int): Float {
+        val h = layers[l][i].h; val p = built(l, i)
+        return if (p >= 1) h else if (p < PIT) 0f else min(h, h * (p - PIT) / (SHELL - PIT))
+    }
+    /** Fertige Häuser und offene Baustellen, so weit man sie sieht. */
+    fun houses(days: Float) = layers.indices.sumOf { l -> layers[l].indices.count { seen(layers[l][it]) && built(l, it, days) >= 1 } }
+    fun sites(days: Float) = layers.indices.sumOf { l -> layers[l].indices.count { seen(layers[l][it]) && built(l, it, days).let { p -> p >= 0 && p < 1 } } } + listOf(Life.TOWER to 40, Life.BRIDGE to 35, Life.WHEEL to 24).count { (d, n) -> days >= d - n && days < d }
+    /** Wie weit ein großes Bauwerk ist, das am Tag [day] fertig wird. */
+    private fun stage(day: Int, span: Int) = ((life.age - day + span) / span).coerceIn(0f, 1f)
     private val stars = List(90) { floatArrayOf(rnd.nextFloat() * 390, rnd.nextFloat(), rnd.nextFloat()) }
     private val clouds = List(5) { i -> floatArrayOf(rnd.nextFloat() * 500, .23f + i * .065f + rnd.nextFloat() * .03f, .6f + rnd.nextFloat() * .8f) }
 
@@ -138,9 +169,9 @@ class SceneView(context: Context) : View(context) {
         val p = painter ?: SceneView(context).also { painter = it }
         val mine = ++order
         val h = hour; val now = minute; val b = backdrop; val scale = u; val high = vh; val shore = water
-        val state = life
+        val state = life; val place = lat
         loader.execute {
-            p.life = state; p.backdrop = b; p.u = scale; p.vh = high; p.water = shore; p.hour = h; p.minute = now
+            p.life = state; p.lat = place; p.backdrop = b; p.u = scale; p.vh = high; p.water = shore; p.hour = h; p.minute = now
             p.canvases(); p.rebuild()
             for (x in p.layerBitmaps) x?.prepareToDraw()
             p.reflection?.prepareToDraw()
@@ -242,17 +273,22 @@ class SceneView(context: Context) : View(context) {
         val base = LAYER_H
         val snow = mix(sky[2], mix(0xFFF7FAFF.toInt(), 0xFF7F8DB8.toInt(), night), floatArrayOf(.6f, .8f, .95f)[l])
         paint.color = wall
-        if (l == 1) {
+        val tower = stage(Life.TOWER, 40)
+        if (l == 1 && tower > 0) {
+            c.save(); c.clipRect(0f, base - 250 * tower, 440f, base)
             path.rewind(); path.moveTo(261f, base); path.lineTo(265.5f, base - 210); path.lineTo(270.5f, base - 210); path.lineTo(275f, base); path.close()
             c.drawPath(path, paint)
             c.drawCircle(268f, base - 188, 12f, paint)
             c.drawRect(267f, base - 248, 269f, base - 206, paint)
             if (life.snowy) { paint.color = snow; c.drawArc(256f, base - 200, 280f, base - 176, 205f, 130f, false, paint) }
-            paint.color = alpha(0xFFFFD68C.toInt(), night * .9f)
-            c.drawRect(258f, base - 189, 278f, base - 187, paint)
+            if (tower == 1f) { paint.color = alpha(0xFFFFD68C.toInt(), night * .9f); c.drawRect(258f, base - 189, 278f, base - 187, paint) }
+            c.restore()
         }
-        for (o in layers[l]) {
-            val y = base - o.h
+        for ((i, o) in layers[l].withIndex()) {
+            val p = built(l, i); if (p < 0) continue
+            val tall = tall(l, i)
+            if (p < 1) { site(c, l, o, p, tall, wall); continue }
+            val y = base - tall
             paint.color = wall
             c.drawRect(o.x, y, o.x + o.w + .6f, base, paint)
             if (o.top > .75f) c.drawRect(o.x + o.w / 2 - 1, y - 16, o.x + o.w / 2 + 1, y, paint)
@@ -263,11 +299,162 @@ class SceneView(context: Context) : View(context) {
                 else c.drawRoundRect(o.x - 1, y - 2.8f, o.x + o.w + 1, y + 1.4f, 2f, 2f, paint)
             }
             for (w in o.windows) {
+                if (w[1] > tall - 5) continue
                 val on = w[2] < night * life.lit && sin(minute % 100000 * .12f + w[3] * 60) > -.85f
                 paint.color = if (on) alpha(if (w[3] > .8f) 0xFFAAD2FF.toInt() else 0xFFFFCD7D.toInt(), floatArrayOf(.5f, .7f, .9f)[l])
                 else alpha(Color.WHITE, .07f * (1 - night) + .015f)
                 c.drawRect(o.x + w[0], y + w[1], o.x + w[0] + 3.5f, y + w[1] + 5, paint)
             }
+        }
+        if (l == 2) { stage(Life.BRIDGE, 35).let { if (it > 0) bridge(c, it) }; if (life.days >= Life.PARK) park(c) }
+    }
+
+    /** Eine Baustelle. Alles hängt fließend an [p]: das Loch, der Rohbau, die Fassade und zuletzt der Abbau des Gerüsts. */
+    private fun site(c: Canvas, l: Int, o: Building, p: Float, tall: Float, wall: Int) {
+        val base = LAYER_H; val far = floatArrayOf(.45f, .7f, 1f)[l]; val right = o.x + o.w
+        fun tone(day: Long, dark: Long) = mix(wall, mix(day.toInt(), dark.toInt(), night), far)
+        // Das Loch wird breiter und tiefer, daneben wächst der Erdhaufen. Steht das Haus darin, verschwindet beides wieder.
+        val dug = (p / PIT).coerceIn(0f, 1f); val gone = ((p - PIT) / .14f).coerceIn(0f, 1f)
+        if (gone < 1) {
+            val g = EARTH * min(p / .012f, 1f) * (1 - gone); val heap = 15 * sqrt(dug) * (1 - gone)
+            paint.color = tone(0xFFA9825A, 0xFF33291F)
+            path.rewind(); path.moveTo(o.x - 1, base); path.lineTo(o.x, base - g); path.lineTo(right - 12, base - g); path.lineTo(right - 6, base - g - heap); path.lineTo(right - 2, base - g - heap * .8f); path.lineTo(right + 1, base); path.close(); c.drawPath(path, paint)
+            val x = pit(o); val wide = (right - 10 - x) * (.12f + .88f * dug); val deep = (EARTH - 3) * dug * (1 - gone)
+            paint.color = tone(0xFF5E4430, 0xFF17120F)
+            path.rewind(); path.moveTo(x, base - g - .2f); path.lineTo(x + wide, base - g - .2f); path.lineTo(x + wide * .86f, base - g + deep); path.lineTo(x + wide * .14f, base - g + deep); path.close(); c.drawPath(path, paint)
+        }
+        if (p < PIT) return
+        val y = base - tall; val end = ((p - SHELL) / (1 - SHELL)).coerceIn(0f, 1f)
+        // Die obersten zwei Stockwerke sind noch offen, man sieht den Himmel durch. Am Ende schließen auch sie sich.
+        val solid = min(base, y + 22 * (1 - (end / .25f).coerceIn(0f, 1f)))
+        paint.color = tone(0xFF8D929C, 0xFF242838); c.drawRect(o.x, solid, right + .6f, base, paint)
+        // Die Farbe kommt von unten nach oben auf den Beton.
+        val done = base - o.h * ((end - .2f) / .45f).coerceIn(0f, 1f)
+        if (done < base) { paint.color = wall; c.drawRect(o.x, max(done, solid), right + .6f, base, paint) }
+        if (solid > y) {
+            paint.color = tone(0xFF7B808B, 0xFF1D2130)
+            var x = o.x; while (x < right - 1) { c.drawRect(x, y, x + 1.4f, solid, paint); x += 8 }; c.drawRect(right - 1.4f, y, right, solid, paint)
+            // Decken liegen fest auf ihrer Höhe. Die oberste wird gerade von links nach rechts gegossen.
+            var s = base - 11; while (s > y) { if (s < solid) c.drawRect(o.x, s, o.x + o.w * ((s - y) / 7).coerceIn(0f, 1f), s + 1.6f, paint); s -= 11 }
+            if (end > 0) c.drawRect(o.x, y, right, y + 1.6f, paint)
+        }
+        val roof = ((end - .35f) / .3f).coerceIn(0f, 1f)
+        if (roof > 0) { paint.color = wall
+            if (o.top > .75f) c.drawRect(o.x + o.w / 2 - 1, y - 16 * roof, o.x + o.w / 2 + 1, y, paint)
+            else if (o.top < .22f) { path.rewind(); path.moveTo(o.x, y); path.lineTo(o.x + o.w / 2, y - 13 * roof); path.lineTo(right, y); path.close(); c.drawPath(path, paint) } }
+        // Die Fenster sitzen schon da, wo sie später sind. In den letzten Tagen zieht eine Wohnung nach der anderen ein.
+        for (w in o.windows) { val wy = base - o.h + w[1]; if (wy <= solid || w[1] > o.h - 5) continue
+            val home = w[3] < (end - .7f) / .3f && w[2] < night * life.lit
+            paint.color = if (home) alpha(0xFFFFCD7D.toInt(), floatArrayOf(.5f, .7f, .9f)[l]) else if (wy > done) alpha(Color.WHITE, .07f * (1 - night) + .015f) else tone(0xFF5A5F6B, 0xFF10131F)
+            c.drawRect(o.x + w[0], wy, o.x + w[0] + 3.5f, wy + 5, paint) }
+        // Das Gerüst wächst mit und wird zum Schluss von oben abgebaut.
+        val high = y - 3 + (o.h + 3) * ((end - .7f) / .3f).coerceIn(0f, 1f)
+        paint.color = tone(0xFFD08A45, 0xFF5B4030)
+        for (x in floatArrayOf(o.x - 1.5f, o.x + o.w / 2, right + .7f)) if (high < base) c.drawRect(x, high, x + .9f, base, paint)
+        var s = base - 11; while (s > high + 1) { c.drawRect(o.x - 1.5f, s, right + 1.6f, s + .8f, paint); s -= 11 }
+        // Gegen den Staub wird ein Netz heruntergelassen.
+        val net = ((end - .1f) / .25f).coerceIn(0f, 1f)
+        if (net > 0 && high < y + o.h * net) { paint.color = alpha(tone(0xFF6FB08A, 0xFF1F3A34), .4f); c.drawRect(o.x - 1, max(y - 1, high), o.x + o.w / 2, y + o.h * net, paint) }
+    }
+    /** Linker Rand der Grube, davor steht der Bagger. */
+    private fun pit(o: Building) = o.x + o.w * .34f
+
+    /** Der Bagger gräbt: Arm runter ins Loch, hoch, zur Seite, auskippen. */
+    private fun digger(c: Canvas, l: Int, o: Building, p: Float, t: Float, dx: Float) {
+        val far = floatArrayOf(.45f, .7f, 1f)[l]; val dug = (p / PIT).coerceIn(0f, 1f); val x = o.x + 2 + dx; val y = water - EARTH * min(p / .012f, 1f)
+        fun tone(day: Long, dark: Long) = mix(sky[2], mix(day.toInt(), dark.toInt(), night), far)
+        val beat = t * .9f + o.x; val dip = (1 + sin(beat)) / 2; val swing = (1 + cos(beat)) / 2
+        paint.color = tone(0xFF2B2B30, 0xFF0C0D14); c.drawRoundRect(x, y - 4.5f, x + 15, y, 2.2f, 2.2f, paint)
+        val body = tone(0xFFF2B233, 0xFF7A5A22)
+        paint.color = body; c.drawRect(x + 1, y - 12, x + 14, y - 4.5f, paint); c.drawRect(x + 2, y - 19, x + 9, y - 12, paint)
+        paint.color = tone(0xFFBFE3F2, 0xFF39455E); c.drawRect(x + 5, y - 17.5f, x + 8, y - 13, paint)
+        val elbowX = x + 20 + 3 * swing; val elbowY = y - 23 + 4 * dip; val handX = x + 23 + 7 * swing; val handY = y - 13 + dip * (11 + 9 * dug)
+        paint.color = body; paint.style = Paint.Style.STROKE; paint.strokeWidth = 2.2f; paint.strokeJoin = Paint.Join.ROUND
+        path.rewind(); path.moveTo(x + 12, y - 10); path.lineTo(elbowX, elbowY); path.lineTo(handX, handY); c.drawPath(path, paint); paint.style = Paint.Style.FILL
+        c.drawRect(handX - 3.5f, handY - 1, handX + 2.5f, handY + 3.5f, paint)
+        // Beim Hochziehen ist Erde in der Schaufel.
+        if (cos(beat) < 0) { paint.color = tone(0xFF8A6543, 0xFF2A2119); c.drawCircle(handX - .5f, handY - 1, 2.2f, paint) }
+        if (sin(t * 5 + o.x) > 0) { paint.color = alpha(0xFFFFA526.toInt(), .9f); c.drawCircle(x + 5.5f, y - 20, 1.5f, paint) }
+    }
+
+    /** Ein Kran, der sich langsam dreht: der Ausleger wird dabei kürzer und länger. */
+    private fun crane(c: Canvas, l: Int, x: Float, foot: Float, top: Float, reach: Float, t: Float, seed: Int) {
+        val far = floatArrayOf(.4f, .65f, .95f)[l]; val turn = cos(t * .13f + seed * 1.9f); val tip = x + turn * reach; val back = x - turn * reach * .35f
+        val col = mix(sky[2], mix(0xFFF0A92E.toInt(), 0xFF5E4726.toInt(), night), far)
+        paint.color = col; c.drawRect(x - .9f, top - 5, x + .9f, foot, paint); c.drawRect(min(tip, back), top, max(tip, back), top + 1.4f, paint)
+        paint.strokeWidth = .5f; c.drawLine(x, top - 5, tip, top, paint); c.drawLine(x, top - 5, back, top, paint)
+        paint.color = mix(col, Color.BLACK, .45f); c.drawRect(back - 2.2f, top, back + 2.2f, top + 4, paint)
+        val hook = x + (tip - x) * (.62f + .25f * sin(t * .21f + seed)); val drop = top + 9 + 5 * sin(t * .17f + seed * 2)
+        c.drawLine(hook, top + 1, hook, drop, paint); c.drawRect(hook - 2.6f, drop, hook + 2.6f, drop + 1.8f, paint)
+        if (night > .3f && sin(t * 2.6f + seed) > 0) { paint.color = alpha(0xFFFF5A5A.toInt(), far); c.drawCircle(x, top - 6, 1.7f, paint) }
+    }
+
+    /** Was sich auf den Baustellen bewegt: Kräne, Warnlichter und das Blitzen beim Schweißen. */
+    private fun works(c: Canvas, l: Int, t: Float, dx: Float) {
+        if (life.days >= Life.DONE) return
+        for ((i, o) in layers[l].withIndex()) {
+            val p = built(l, i); if (p < 0 || p >= 1 || !seen(o)) continue
+            if (p < PIT) { digger(c, l, o, p, t, dx); continue }
+            val y = water - tall(l, i)
+            // Der Kran wird auf- und abgebaut, statt einfach da zu sein.
+            val up = min((p - PIT) / .05f, (SHELL + .12f - p) / .06f).coerceIn(0f, 1f)
+            if (up > 0) { val full = water - o.h - 17; crane(c, l, o.x + o.w * .3f + dx, y, y + (full - y) * up, (o.w * .5f + 13) * up, t, i + l * 5) }
+            if (l > 0 && p < SHELL && sin(t * .6f + i * 2) > .55f && sin(t * 31) > .1f) { val sx = o.x + o.w * .7f + dx; paint.color = alpha(0xFF9FD8FF.toInt(), .3f); c.drawCircle(sx, y + 10, 5f, paint); paint.color = Color.WHITE; c.drawCircle(sx, y + 10, 1.2f, paint) }
+        }
+        if (l == 1) stage(Life.TOWER, 40).let { s -> if (s > 0 && s < 1) crane(c, 1, 279f + dx, water, water - 250 * s - 16, 22f, t, 3) }
+        if (l == 2) stage(Life.BRIDGE, 35).let { s -> if (s > 0 && s < 1) crane(c, 2, 342f + dx, water, water - 112, 40f, t, 7) }
+    }
+
+    /** Bäume in den Farben der Jahreszeit. Sie werden nacheinander gepflanzt und wachsen zwei Monate lang. */
+    private fun park(c: Canvas) {
+        val r = Random(8)
+        for (i in 0 until 7) {
+            val x = 58f + i * 15 + r.nextFloat() * 6; val size = 30 + r.nextFloat() * 13; val pick = r.nextFloat()
+            val age = (life.age - Life.PARK - i * 4) / 60f; if (age < 0) continue
+            val h = size * (.12f + .88f * sqrt(min(age, 1f)))
+            val leaf = when (life.season) { "herbst" -> if (pick < .5f) 0xFFD07A2E else 0xFFB8492B; "fruehling" -> if (pick < .5f) 0xFFF0A8C4 else 0xFF7DB765; "winter", "silvester" -> 0xFFDCE6F5; else -> if (pick < .5f) 0xFF4C8A52 else 0xFF5F9E57 }.toInt()
+            paint.color = mix(0xFF4A3428.toInt(), 0xFF120E16.toInt(), night); c.drawRect(x - 1.2f, LAYER_H - h * .6f, x + 1.2f, LAYER_H, paint)
+            paint.color = mix(leaf, 0xFF0D1626.toInt(), night * .78f); c.drawCircle(x, LAYER_H - h * .75f, h * .25f, paint); c.drawCircle(x - h * .17f, LAYER_H - h * .57f, h * .21f, paint); c.drawCircle(x + h * .17f, LAYER_H - h * .57f, h * .21f, paint)
+        }
+    }
+
+    /** Hängebrücke am rechten Ufer, nachts mit einer Lichterkette. */
+    private fun bridge(c: Canvas, done: Float) {
+        val col = mix(0xFFC2543F.toInt(), 0xFF3A2136.toInt(), night); val road = LAYER_H - 27; val top = LAYER_H - 92
+        paint.color = col
+        // Erst wachsen die Türme, dann kommt die Straße von beiden Seiten, zuletzt die Seile.
+        if (done < 1) {
+            val up = LAYER_H - 92 * min(done / .45f, 1f); val way = ((done - .45f) / .3f).coerceIn(0f, 1f)
+            for (x in floatArrayOf(300f, 384f)) { c.drawRect(x - 4, up, x - 1.6f, LAYER_H, paint); c.drawRect(x + 1.6f, up, x + 4, LAYER_H, paint); for (k in 0..2) if (top + 8 + k * 18 > up) c.drawRect(x - 4, top + 8 + k * 18, x + 4, top + 10 + k * 18, paint) }
+            if (way > 0) { c.drawRect(262f, road, 262 + 80 * way, road + 3, paint); c.drawRect(440 - 98 * way, road, 440f, road + 3, paint) }
+            if (done < .75f) return
+        } else c.drawRect(262f, road, 440f, road + 3, paint)
+        c.save(); if (done < 1) c.clipRect(262f, 0f, 262 + 178 * (done - .75f) / .25f, LAYER_H)
+        for (x in floatArrayOf(300f, 384f)) { c.drawRect(x - 4, top, x - 1.6f, LAYER_H, paint); c.drawRect(x + 1.6f, top, x + 4, LAYER_H, paint); for (k in 0..2) c.drawRect(x - 4, top + 8 + k * 18, x + 4, top + 10 + k * 18, paint) }
+        // Das Seil hängt zwischen den Türmen durch und läuft außen zum Ufer aus.
+        fun rope(x: Float): Float { val f = if (x < 300) (300 - x) / 38 else if (x > 384) (x - 384) / 56 else 1 - abs((x - 342) / 42).let { it * it }; return top + 2 + (road - top - 8) * f.coerceIn(0f, 1f) }
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.5f; path.rewind(); path.moveTo(262f, rope(262f)); var x = 264f; while (x <= 440) { path.lineTo(x, rope(x)); x += 2 }; c.drawPath(path, paint)
+        paint.strokeWidth = .6f; x = 266f; while (x < 440) { c.drawLine(x, rope(x), x, road, paint); x += 6 }
+        paint.style = Paint.Style.FILL
+        if (night > .2f && done == 1f) { paint.color = alpha(0xFFFFE2A0.toInt(), .9f * night); x = 266f; while (x < 440) { c.drawCircle(x, rope(x), 1.1f, paint); x += 12 } }
+        c.restore()
+    }
+
+    private var spots: List<FloatArray> = emptyList()
+    private var spotDays = -1
+    /** Ungelesene Mitteilungen: je ein Fenster in der Farbe der App, in der vorderen Häuserreihe. */
+    private fun lamps(c: Canvas, t: Float, dx: Float) {
+        if (life.lights.isEmpty()) return
+        if (spotDays != life.days) {
+            spotDays = life.days
+            // Bahn und Brücke verdecken den unteren Teil, dort wäre das Licht nicht zu sehen.
+            spots = layers[2].flatMapIndexed { i, o -> val h = tall(2, i); if (built(2, i) < 1 || o.x < 34 || o.x > 372) emptyList() else o.windows.filter { h - it[1] > 27 && it[1] < h }.map { floatArrayOf(o.x + it[0] + 1.75f, h - it[1] - 2.5f, i.toFloat()) } }.shuffled(kotlin.random.Random(5)).let { all -> val used = HashSet<Float>(); all.sortedBy { if (used.add(it[2])) 0 else 1 } }
+        }
+        if (spots.isEmpty()) return
+        for ((i, col) in life.lights.take(spots.size).withIndex()) {
+            val s = spots[i]; val x = s[0] + dx; val y = water - s[1]; val glow = .75f + .25f * sin(t * 1.7f + i)
+            for (k in 0..2) { paint.color = alpha(col, .17f * glow); c.drawCircle(x, y, 12f - k * 3.4f, paint) }
+            paint.color = mix(col, Color.WHITE, .3f * glow); c.drawRect(x - 2.6f, y - 3.4f, x + 2.6f, y + 3.4f, paint)
         }
     }
 
@@ -423,16 +610,23 @@ class SceneView(context: Context) : View(context) {
         c.drawRect(0f, 0f, 440f, water, shaderPaint)
     }
 
+    private val moon = Path()
     private fun drawBody(c: Canvas) {
         shaderPaint.shader = glowShader
         c.drawRect(0f, 0f, 440f, water, shaderPaint)
-        paint.color = bodyColor
-        c.drawCircle(bodyX, bodyY, if (isDay) 27f else 21f, paint)
-        if (!isDay) {
+        if (isDay) { paint.color = bodyColor; c.drawCircle(bodyX, bodyY, 27f, paint) }
+        else {
+            // Die dunkle Seite schimmert ein wenig, so findet man auch den Neumond.
+            paint.color = mix(sky[0], bodyColor, .16f); c.drawCircle(bodyX, bodyY, 21f, paint)
+            val phase = Moon.phase(System.currentTimeMillis()); val turned = (phase > .5f) != ((lat ?: 51.0) < 0)
+            Moon.lit(moon, phase, 21f)
+            c.save(); c.translate(bodyX, bodyY); if (turned) c.scale(-1f, 1f)
+            paint.color = bodyColor; c.drawPath(moon, paint); c.clipPath(moon); if (turned) c.scale(-1f, 1f); c.translate(-bodyX, -bodyY)
             paint.color = alpha(0xFFAAB0D7.toInt(), .5f)
             c.drawCircle(bodyX - 6, bodyY - 5, 5f, paint)
             c.drawCircle(bodyX + 7, bodyY + 4, 4f, paint)
             c.drawCircle(bodyX - 3, bodyY + 9, 3f, paint)
+            c.restore()
         }
     }
 
@@ -472,14 +666,18 @@ class SceneView(context: Context) : View(context) {
             val y = k[1] * vh
             oval(c, x, y, 46 * k[2], 8f); oval(c, x + 24 * k[2], y - 7, 30 * k[2], 10f); oval(c, x - 22 * k[2], y - 3, 28 * k[2], 7f)
         }
+        val picked = life.moment == "regenbogen" && System.currentTimeMillis() - life.momentAt in 0..90_000
+        if (picked || life.bow && night < .4f) alive.rainbow(c, water, if (picked) 1f else 1 - night / .4f)
+        if (life.rare || life.moment.isNotEmpty()) alive.rare(c, life, night, vh, water, weather.cloud < .6f && weather.fog == 0f)
         if (life.alive) alive.sky(c, kind, t, night, vh, weather.storm || weather.rain > .6f || weather.fog > 0)
         if (life.fireworks) alive.fireworks(c, t, vh, water, false)
         if (hearing) AudioWave.read()
         for (l in 0..2) {
             val dx = parallax * floatArrayOf(-8f, -20f, -36f)[l]
             drawLayerBitmap(c, l, dx)
+            if (kind == "stadt") works(c, l, t, dx)
             if (hearing && l > 0) dance(c, l, dx)
-            if (kind == "stadt" && l == 1 && night > .3f && sin(t * 3) > -.3f) { paint.color = 0xFFFF5A5A.toInt(); c.drawCircle(268 + dx, water - 249, 2.5f, paint) }
+            if (kind == "stadt" && l == 1 && life.days >= Life.TOWER && night > .3f && sin(t * 3) > -.3f) { paint.color = 0xFFFF5A5A.toInt(); c.drawCircle(268 + dx, water - 249, 2.5f, paint) }
         }
         if (kind == "meer") {
             if (night > .3f) for (side in intArrayOf(-1, 1)) {
@@ -498,6 +696,10 @@ class SceneView(context: Context) : View(context) {
         if (kind == "stadt") {
             paint.color = mix(0xFF1E2A46.toInt(), 0xFF060816.toInt(), night)
             c.drawRect(0f, water - 6, 390f, water, paint)
+        }
+        if (kind == "stadt") {
+            stage(Life.WHEEL, 24).let { if (it > 0) alive.wheel(c, 205 + parallax * -36, t, night, water, it) }
+            lamps(c, t, parallax * -36)
         }
         if (kind == "stadt" && life.alive) alive.train(c, t, night, water)
         if (kind == "stadt") for (i in 0 until 9) {
@@ -548,10 +750,12 @@ class SceneView(context: Context) : View(context) {
             val from = (i * 7 + l * 11) % (AudioWave.SIZE - 4); var loud = 0f
             for (k in 0..3) loud = max(loud, abs(AudioWave.wave[from + k]))
             val slot = i % 40; pulse[l][slot] += (loud - pulse[l][slot]) * if (loud > pulse[l][slot]) .45f else .1f
-            val edge = o.h - o.h * (.06f + .98f * sqrt(pulse[l][slot]))
+            if (built(l, i) < 1) continue
+            val high = o.h
+            val edge = high - high * (.06f + .98f * sqrt(pulse[l][slot]))
             for (w in o.windows) {
-                if (w[1] < edge || w[3] < .15f || n + 4 > glass.size) continue
-                val x = o.x + w[0] + 1.75f + dx; val y = water - o.h + w[1]
+                if (w[1] < edge || w[1] > high - 5 || w[3] < .15f || n + 4 > glass.size) continue
+                val x = o.x + w[0] + 1.75f + dx; val y = water - high + w[1]
                 glass[n++] = x; glass[n++] = y; glass[n++] = x; glass[n++] = y + 5
             }
         }
@@ -571,6 +775,11 @@ class SceneView(context: Context) : View(context) {
         private val main = android.os.Handler(android.os.Looper.getMainLooper())
         val KINDS get() = listOf("stadt" to tr("Stadt", "City"), "berge" to tr("Berge", "Mountains"), "meer" to tr("Meer", "Sea"), "nordlicht" to tr("Nordlicht", "Northern lights"), "weltall" to tr("Weltall", "Space"), "verlauf" to tr("Eigener Verlauf", "Custom gradient"), "fotos" to tr("Eigene Fotos", "Own photos"))
         const val LAYER_H = 270f
+        /** Bauzeit in Tagen je Reihe. Bis PIT wird gegraben, bis SHELL wächst der Rohbau. */
+        val SPAN = intArrayOf(26, 23, 24)
+        const val PIT = .2f; const val SHELL = .78f
+        /** So hoch liegt der Bauplatz, sonst verschwindet das Loch hinter der Bahn. */
+        const val EARTH = 24f
         private const val ROWS = 80
         fun k(h: Float, a: Long, b: Long, c: Long) = h to intArrayOf(a.toInt(), b.toInt(), c.toInt())
         val KEYS = listOf(

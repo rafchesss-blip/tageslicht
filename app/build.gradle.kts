@@ -11,8 +11,8 @@ android {
         applicationId = "de.tageslicht.launcher"
         minSdk = 29
         targetSdk = 36
-        versionCode = 15
-        versionName = "3.12"
+        versionCode = 19
+        versionName = "3.16"
     }
     buildTypes {
         release {

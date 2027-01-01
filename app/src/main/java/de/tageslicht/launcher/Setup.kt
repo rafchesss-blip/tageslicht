@@ -47,6 +47,7 @@ private fun moreSteps(a: MainActivity) = listOf(
     Step(tr("„Nicht stören“", "“Do Not Disturb”"), tr("Für stille Modi wie Schule und Schlafen", "For quiet modes such as school and sleep"), a.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted) { a.open(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) },
     Step(tr("Geräte in der Nähe", "Nearby devices"), tr("Bluetooth umschalten und gekoppelte Geräte zeigen", "Toggle Bluetooth and show paired devices"), AskActivity.allowed(a)) { AskActivity.show(a) },
     Step(tr("Kalender", "Calendar"), tr("Zeigt deinen nächsten Termin", "Shows your next event"), a.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED) { a.askCalendar() },
+    Step(tr("Kontakte", "Contacts"), tr("Findet in der Suche auch Leute. Bleibt auf dem Handy.", "Finds people in the search too. Stays on the phone."), a.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) { a.askContacts() },
 )
 
 /** Xiaomi hat eigene Schalter, deren Stand eine App nicht abfragen kann. Fehlt die Seite, hilft die App-Info. */
